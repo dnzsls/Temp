@@ -1,6 +1,21 @@
-                    'kapasite_kaybi': {   # 13-16, 19-20: Ekim 2026 gerçekleşen verisinden güncellendi
-                        0: 0.0, 1: 0.0, 2: 0.0, 3: 0.0, 4: 0.0, 5: 0.0, 6: 0.0, 7: 0.0, 8: 0.0,
-                        9: 0.18, 10: 0.05, 11: 0.08, 12: 0.21, 13: 0.24, 14: 0.15, 15: 0.23,
-                        16: 0.27, 17: 0.18, 18: 0.1, 19: 0.19, 20: 0.07, 21: 0.15, 22: 0.17,
-                        23: 0.08, 'default': 0.08,
-                    },
+_tip_of = {(T, w): t for (T, w, t), v in takim_tip.items() if solver.Value(v)}
+_rows = []
+for ds in PLAN_GUNLER:
+    d = dt.date.fromisoformat(ds)
+    if d.weekday() >= 5:
+        continue
+    w = d.isocalendar()[:2]
+    for T, uyeler in takimlar.items():
+        t = _tip_of.get((T, w))
+        if t is None:
+            continue
+        for a in uyeler:
+            xs = [x[(a, ds, v)] for v in gun_vardiyalari[ds] if (a, ds, v) in x]
+            durum = "izin_blok" if not xs else ("calisiyor" if any(solver.Value(z) for z in xs) else "off")
+            _rows.append((f"{w[0]}-W{w[1]}", t, ds, durum))
+_df = pd.DataFrame(_rows, columns=["hafta", "tip", "tarih", "durum"])
+_gun = _df.groupby("hafta")["tarih"].nunique()
+_p = _df.pivot_table(index=["hafta", "tip"], columns="durum", values="tarih", aggfunc="size", fill_value=0)
+_p = _p.div(_p.index.get_level_values("hafta").map(_gun).values, axis=0).round(1)
+_p["off_%"] = (100 * _p.get("off", 0) / _p.sum(axis=1)).round(0)
+print(_p)
