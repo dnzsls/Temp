@@ -10,12 +10,21 @@ for ds in PLAN_GUNLER:
         if t is None:
             continue
         for a in uyeler:
-            xs = [x[(a, ds, v)] for v in gun_vardiyalari[ds] if (a, ds, v) in x]
-            durum = "izin_blok" if not xs else ("calisiyor" if any(solver.Value(z) for z in xs) else "off")
-            _rows.append((f"{w[0]}-W{w[1]}", t, ds, durum))
-_df = pd.DataFrame(_rows, columns=["hafta", "tip", "tarih", "durum"])
+            vs = [v for v in gun_vardiyalari[ds] if (a, ds, v) in x]
+            cal = [v for v in vs if solver.Value(x[(a, ds, v)])]
+            if not vs:
+                durum = "izin_blok"
+            elif not cal:
+                durum = "off"
+            elif saat[(ds, cal[0])][0] == t:
+                durum = "kendi_tipinde"
+            else:
+                durum = "baska_tipte"
+            _rows.append((f"{w[0]}-W{w[1]}", t, ds, durum, a in sabah_agents))
+_df = pd.DataFrame(_rows, columns=["hafta", "tip", "tarih", "durum", "sabahci"])
 _gun = _df.groupby("hafta")["tarih"].nunique()
 _p = _df.pivot_table(index=["hafta", "tip"], columns="durum", values="tarih", aggfunc="size", fill_value=0)
 _p = _p.div(_p.index.get_level_values("hafta").map(_gun).values, axis=0).round(1)
-_p["off_%"] = (100 * _p.get("off", 0) / _p.sum(axis=1)).round(0)
-print(_p)
+_p["sabahci_uye"] = (_df[_df.sabahci].groupby(["hafta", "tip"]).size()
+                     .div(_df[_df.sabahci].groupby(["hafta", "tip"])["hafta"].first().map(_gun))).round(1)
+print(_p.fillna(0))
