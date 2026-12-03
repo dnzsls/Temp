@@ -302,14 +302,20 @@ GECE_TEK_TIP_SERT  = True
 #   • takımından ayrılabilir, W_TAKIM cezası YOK
 #   • o hafta hep aynı vardiyada kalır (H20 haftada tek tip)
 #   • akşam/gece adaleti aynen (H16D ayda ≤ MAX_AKSAM_HAFTA hafta, H20D)
-#   • takım başına tavan: aynı takımdan o hafta en çok
-#       max(1, ceil(akşam+gece zirvesi ÷ uygun takım) + TAKIM_DISI_TOL) kişi (H14C gibi)
-#   • H19C / H19D bu tipleri atlar → zirvesi küçük akşam tipleri için bütün bir
-#     takım harcanmaz (Kasım W49: 18:00/19:00/00:00 = 4 takım yeri → INFEASIBLE).
+#   • H19C / H19D bu tipleri takım tipi olarak atlar → zirvesi küçük akşam tipleri
+#     için bütün bir takım harcanmaz (Kasım W49: 18/19/00 = 4 takım yeri → INFEASIBLE).
+# KAPI (kullanıcı 2026-12-03, "sabahtan akşam grubuna geçmemeli"): bu tiplere YALNIZ
+#   o hafta AKŞAM GRUBUNDAKİ takımın üyesi gider (takım tipi ≥ TAKIM_DISI_GRUP_BAS,
+#   ör. 15:00 / 17:00). Sabah takımındaki üye GİDEMEZ (sert).
+#   İstisnalar: (a) o hafta hiç akşam takım tipi yoksa (Kasım W49) kapı herkese açık
+#   (yoksa 18:00 kovası boş kalır, MIN_KOVA → INFEASIBLE) — raporlanır;
+#   (b) İngilizceci gece rotasyonu (H14F) gece için her takımdan gider.
+#   H19D: akşam takım tiplerinin zirvesine bu tiplerin ihtiyacı EKLENİR (açık cezası +
+#   tavan; ham taban DEĞİL) → gerekirse akşama ikinci takım gider.
 # Bugün 18:00 / 19:00 / 00:00 var; aralık bilerek açık (ileride 20:00 gelirse girer).
-TAKIM_DISI_AKSAM = True        # False → eski davranış (akşam ve gece takım tipi)
-TAKIM_DISI_BAS   = "18:00"     # bu saatten (DAHİL) başlayan vardiyalar takım dışı
-TAKIM_DISI_TOL   = 1           # takım başına tavan toleransı (0 = en sıkı)
+TAKIM_DISI_AKSAM     = True     # False → eski davranış (akşam ve gece takım tipi)
+TAKIM_DISI_BAS       = "18:00"  # bu saatten (DAHİL) başlayan vardiyalar takım dışı (+ gece)
+TAKIM_DISI_GRUP_BAS  = "15:00"  # akşam grubu takım tipleri: bu saatten (DAHİL) başlayanlar
 
 # ════════════════════════════════════════════════════════════════════════
 # ══ İNGİLİZCECİ (H8 + H14F + H19) — english_flg = 1
@@ -3941,6 +3947,13 @@ _tda_tip = (({t for t in TIP_SET if t not in GECE_BASLANGIC
               and _dk19(t) >= _dk19(TAKIM_DISI_BAS)} | set(GECE_BASLANGIC))
             if TAKIM_DISI_AKSAM else set())
 _h19_gece_tip = _h19_gece_tip | _tda_tip
+# hafta → o haftanın AKŞAM GRUBU takım tipleri (takım dışı tipler hariç, ≥ GRUP_BAS)
+_tda_ak = {wk: [t for t in hafta_tipler.get(wk, []) if t not in _tda_tip
+                and _dk19(t) >= _dk19(TAKIM_DISI_GRUP_BAS)]
+           for wk in haftalar} if _tda_tip else {}
+_tda_kapi_acik = sorted(wk for wk in haftalar if _tda_tip and not _tda_ak.get(wk)
+                        and wk not in tatil_haftalari and wk != KILIT_HAFTA)
+_tda_n_kapi = 0                # kurulan kapı kısıtı sayısı (üye×hafta×tip)
 _h19_cezali = []           # W_TAKIM cezası UYGULANACAK sapma değişkenleri
 _h19_gece_muaf = 0         # gece nöbetçisi olduğu için cezadan muaf (üye,hafta)
 takim_tip, takim_sapan = {}, {}
@@ -4055,6 +4068,17 @@ for T, uyeler in takimlar.items():
             # ayrılır — kural gereği → W_TAKIM'dan MUAF (gece nöbetçisi gibi).
             _tda19 = [agent_tip[(a, wk, t)] for t in sorted(_tda_tip)
                       if (a, wk, t) in agent_tip]
+            # KAPI: yalnız takımı o hafta akşam grubundaysa (akşam takım tipi yoksa açık)
+            if _tda19 and _tda_ak.get(wk):
+                _aky19 = [yv[b] for b in secenek if b in _tda_ak[wk]]
+                for t in sorted(_tda_tip):
+                    if (a, wk, t) not in agent_tip:
+                        continue
+                    if a in eng_agents and t in GECE_BASLANGIC:
+                        continue                       # İngilizceci gece rotasyonu (H14F)
+                    _kt_h19.append(model.Add(agent_tip[(a, wk, t)] <= sum(_aky19))
+                                   if _aky19 else model.Add(agent_tip[(a, wk, t)] == 0))
+                    _tda_n_kapi += 1
             _hak19 = (list(yapamaz) + ([_gn19] if _gn19 is not None else [])
                       + _eng19 + _tda19)
             if _hak19:
@@ -4079,34 +4103,6 @@ for T, uyeler in takimlar.items():
 
 _tes_ekle("H19_takim_tek_tip", *_kt_h19)
 
-# TAKIM DIŞI AKŞAM/GECE — TAKIM BAŞINA TAVAN (SERT, H14C gibi): akşam/gece tek bir
-# takıma yığılmasın. Hafta başına zirve = hafta içi günlerde bu tiplerin toplam
-# talebinin en yükseği; uygun takım = üyesi bu tiplere yazılabilen takım.
-# İngilizceci sayılmaz (H14F). Sınır haftası (H19E kilidi) ve tatil haftası atlanır.
-# Çözümsüz yapmaz: üye gündüz tipine de gidebilir; eksik yumuşak coverage'a düşer.
-_kt_tda, _tda_ozet = [], []
-if _tda_tip:
-    for wk in sorted(haftalar):
-        if wk in tatil_haftalari or wk == KILIT_HAFTA:
-            continue
-        _hi_tda = [ds for ds in haftalar[wk] if dt.date.fromisoformat(ds).weekday() < 5]
-        _zir_tda = max((sum(talep[(ds, v)] for v in gun_vardiyalari[ds]
-                            if (ds, v) in talep and saat[(ds, v)][0] in _tda_tip)
-                        for ds in _hi_tda), default=0)
-        if _zir_tda <= 0:
-            continue
-        _tk_tda = {}
-        for T, uyeler in takimlar.items():
-            _l_tda = [agent_tip[(a, wk, t)] for a in uyeler if a not in eng_agents
-                      for t in sorted(_tda_tip) if (a, wk, t) in agent_tip]
-            if _l_tda:
-                _tk_tda[T] = _l_tda
-        _tav_tda = max(1, -(-_zir_tda // max(1, len(_tk_tda))) + TAKIM_DISI_TOL)
-        for T, _l_tda in _tk_tda.items():
-            if len(_l_tda) > _tav_tda:             # aksi hâlde kısıt zaten boş
-                _kt_tda.append(model.Add(sum(_l_tda) <= _tav_tda))
-        _tda_ozet.append((wk, _zir_tda, len(_tk_tda), _tav_tda))
-_tes_ekle("H19_takim_disi_aksam_tavani", *_kt_tda)
 
 if _h19_cezali:
     amac.append(W_TAKIM * sum(_h19_cezali))
@@ -4149,10 +4145,13 @@ if GECE_TAKIM_DISI:
 if _tda_tip:
     print(f"  TAKIM DIŞI AKŞAM/GECE (GOLD): {sorted(_tda_tip)} takım tipi DEĞİL → üye tek tek "
           f"gider, W_TAKIM'dan muaf, haftada tek tip (H20), adalet H16D/H20D")
-    print(f"    takım başına tavan [SERT] = max(1, ceil(zirve ÷ uygun takım) + {TAKIM_DISI_TOL}):")
-    for _w, _z, _n, _tv in _tda_ozet:
-        print(f"      {_w[0]}-W{_w[1]}: akşam+gece zirve {_z}  |  uygun takım {_n}  |  "
-              f"takım başına ≤ {_tv} kişi")
+    print(f"    KAPI [SERT]: yalnız takımı akşam grubunda (tip ≥ {TAKIM_DISI_GRUP_BAS}) olan üye "
+          f"gider — {_tda_n_kapi} kısıt  |  İngilizceci gece rotasyonu muaf")
+    for _w in sorted(haftalar):
+        if _w in _tda_ak:
+            print(f"      {_w[0]}-W{_w[1]}: akşam takım tipleri {_tda_ak[_w] or '—'}"
+                  + ("  → KAPI AÇIK (akşam takım tipi yok, herkes gidebilir)"
+                     if _w in _tda_kapi_acik else ""))
 print(f"  seçenek ölçüsü: bir tip ancak takımın EN AZ "
       + ("1 üyesi" if TAKIM_TIP_MIN_ORAN <= 0
          else f"%{100 * TAKIM_TIP_MIN_ORAN:.0f} üyesi")
@@ -4594,6 +4593,7 @@ _fazla19d_rapor = {}                               # hafta → (Σ kapasite üst
 _mt19 = []                                         # (hafta, tip, zirve, sığan takım, en küçük)
 _mt19_atla = []                                    # kural kurulamayan (hafta, tip, zirve, n, sebep)
 _mt19_uygun = {}                                   # hafta → {tip: {sığan takım}} (ön kontrol)
+_tda_ek_rapor = {}                                 # hafta → (takım dışı zirve, {akşam tipi: ek})
 _19d_ozet = []                                     # (hafta, Σzirve, etkin üye, yapısal, açgözlü)
 if TIP_KAPASITE_SERT and takim_tip:
     # ETKİN boyut (H19C'de kuruldu): o haftanın en dar hafta içi gününde müsait üye.
@@ -4643,6 +4643,19 @@ if TIP_KAPASITE_SERT and takim_tip:
         # tanık: açgözlünün tip fazlaları — tavanla AYNI ölçüde (aşağıdaki _kap_ust)
         _gf19d = (_greedy_fazla_ust if TIP_FAZLA_KALABALIK_GUN
                   else _greedy_fazla).get(_wk, {})
+        # TAKIM DIŞI AKŞAM/GECE (GOLD): kapı açıkken 18/19/00 ihtiyacını akşam takımları
+        # karşılar → zirvesi akşam takım tiplerine zirve oranında EKLENİR (açık + tavan).
+        # Ham taban ve min takım ham zirvede kalır (sert risk eklenmez).
+        _ek19d = {}
+        _ak19d = [t for t in _tda_ak.get(_wk, []) if t in _zirve19d]
+        if _ak19d:
+            _ztda = max((sum(talep[(ds, v)] for v in gun_vardiyalari[ds]
+                             if (ds, v) in talep and saat[(ds, v)][0] in _tda_tip)
+                         for ds in _hi), default=0)
+            _zak = sum(_zirve19d[t] for t in _ak19d)
+            _ek19d = {t: (math.ceil(_ztda * _zirve19d[t] / _zak) if _zak > 0
+                          else math.ceil(_ztda / len(_ak19d))) for t in _ak19d}
+            _tda_ek_rapor[_wk] = (_ztda, dict(_ek19d))
         _kt19 = []
         _acik_tip = []                              # (tip, açık değişkeni) — konveks ceza için
         for _t, _z in _zirve19d.items():
@@ -4664,8 +4677,9 @@ if TIP_KAPASITE_SERT and takim_tip:
             # en dar günde kalıyor). Yedek zinciri H19C _greedy_fazla_ust ile AYNI.
             _kap_ust = sum(_etkin_ust.get((T, _wk, _t), _etk[T]) * takim_tip[(T, _wk, _t)]
                            for T in _sec_takim if (T, _wk, _t) in takim_tip)
-            _av = model.NewIntVar(0, _z, f"tipacik_{_wk[0]}{_wk[1]}_{_t}".replace(":", ""))
-            _kt19.append(model.Add(_kap + _av >= _z))   # zirve talebi karşıla (ya da açık yaz)
+            _zac = _z + _ek19d.get(_t, 0)              # + takım dışı akşam ihtiyacı (GOLD)
+            _av = model.NewIntVar(0, _zac, f"tipacik_{_wk[0]}{_wk[1]}_{_t}".replace(":", ""))
+            _kt19.append(model.Add(_kap + _av >= _zac))   # zirve talebi karşıla (ya da açık yaz)
             tip_acik[(_wk, _t)] = _av
             _acik_tip.append((_t, _av))
             # ── SERT TAVAN: zirveyi TAVAN'dan fazla aşamaz ──────────────
@@ -4692,7 +4706,7 @@ if TIP_KAPASITE_SERT and takim_tip:
             _min_kat = min(_kat19_ust.values()) if _kat19_ust else 0
             _buf_pay = _tf_buffer + _pay19d.get(_t, 0)          # sabit BUFFER + oransal pay
             _tv = max(_buf_pay, _gf19d.get(_t, 0),
-                      max(0, _min_kat - _z))
+                      max(0, _min_kat - _zac)) + _ek19d.get(_t, 0)   # GOLD: + takım dışı akşam
             if TIP_FAZLA_SERT:
                 _kt19.append(model.Add(_kap_ust <= _z + _tv))   # en kalabalık gün
                 _kay19 = (("oransal" if _pay19d.get(_t, 0) > 0 else "buffer")
@@ -4738,6 +4752,12 @@ if TIP_KAPASITE_SERT and takim_tip:
 
 if _19d_ozet:
     print(f"tip kapasite kuralları: {len(tip_acik)} (hafta,tip), {len(_19d_ozet)} hafta")
+    if _tda_ek_rapor:
+        print(f"  TAKIM DIŞI AKŞAM (GOLD): 18/19/00 zirvesi akşam takım tiplerine eklendi "
+              f"(açık cezası + tavan; ham taban/min takım ham zirvede):")
+        for _w, (_zt, _ek) in sorted(_tda_ek_rapor.items()):
+            print(f"    {_w[0]}-W{_w[1]}: takım dışı zirve {_zt} → "
+                  + ", ".join(f"{t} +{e}" for t, e in sorted(_ek.items())))
     if tip_kapasite_taban:
         print(f"  HAM KAPASİTE TABANI [SERT]: floor(zirve × "
               f"{TIP_MIN_KAPASITE_ORANI:.0%}); {len(tip_kapasite_taban)} kısıt")
