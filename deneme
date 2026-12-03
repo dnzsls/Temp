@@ -1,6 +1,11 @@
-for wk, gl in sorted(haftalar.items()):
-    hi = [d for d in gl if dt.date.fromisoformat(d).weekday() < 5]
-    if not hi:
+import datetime as dt
+print(f"{'tarih':>10} {'gün':>3} {'M1 gold inhouse':>15} {'yatırım':>8} {'müsait agent':>12}")
+for ds in sorted(results):
+    d = dt.date.fromisoformat(ds)
+    if d.weekday() >= 5 or ds not in PLAN_GUNLER:
         continue
-    tepe = max(sum(k for (d, v), k in talep.items() if d == ds) for ds in hi)
-    print(wk, "| hafta içi en yüksek günlük talep:", tepe, "| agent:", len(AGENTS))
+    g = results[ds].get("gold", {}).get("mip_info", {}).get("total_inhouse_kisi")
+    y = results[ds].get("yatirim", {}).get("mip_info", {}).get("total_inhouse_kisi")
+    izinli = sum(1 for a in AGENTS
+                 if d in izin_map.get(a, set()) or d in off_block_map.get(a, set()))
+    print(f"{ds:>10} {DAY_TR[d.weekday()]:>3} {g!s:>15} {y!s:>8} {len(AGENTS) - izinli:>12}")
