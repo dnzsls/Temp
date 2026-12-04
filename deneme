@@ -1,16 +1,14 @@
 q = "kurumsal"
-for ds in sorted(results):
-    r = (results[ds] or {}).get(q)
-    if not r: continue
-    mi  = r["mip_info"]; cov = mi.get("shift_coverage", {}); asg = mi.get("assignments", {})
-    erl = r.get("erlang_by_slot") or {}
-    gece = sum(n for s, n in asg.items() if n > 0 and str(cov.get(s, {}).get("start", ""))[:5] in ("00:00", "24:00"))
-    erl_gece = max([v for t, v in erl.items() if "00:00" <= t < "07:00"] or [0])
-    erl_07   = {t: erl.get(t, 0) for t in ("07:00", "07:30")}
-    diger_07 = {t: sum(n for s, n in asg.items() if n > 0
-                       and str(cov.get(s, {}).get("start", ""))[:5] not in ("00:00", "24:00")
-                       and t in (cov.get(s, {}).get("slots") or []))
-                for t in ("07:00", "07:30")}
-    print(ds, pd.Timestamp(ds).day_name()[:3], f"| gece atanan {gece} | Erlang gece max {erl_gece:.0f}",
-          f"| Erlang 07:00/07:30 {erl_07['07:00']:.0f}/{erl_07['07:30']:.0f}",
-          f"| 07'de başka vardiyadan {diger_07['07:00']}/{diger_07['07:30']}")
+for ds in ("2026-11-01", "2026-11-08"):
+    mi  = results[ds][q]["mip_info"]; cov = mi["shift_coverage"]; asg = mi["assignments"]
+    erl = results[ds][q]["erlang_by_slot"]; fiili = mi.get("fiili_by_slot", {})
+    print(f"\n=== {ds} ===  gece civarı vardiyalar:")
+    for s, n in asg.items():
+        st = str(cov.get(s, {}).get("start", ""))[:5]
+        if n > 0 and (st in ("00:00", "24:00") or st >= "16:00" or st < "08:00"):
+            print(f"   {s:<20} {st}-{str(cov[s].get('end',''))[:5]}  kişi {n}")
+    print("   slot  | Erlang | sahada (fiili) | fark")
+    for t in sorted(erl):
+        if t < "08:00":
+            f_ = fiili.get(t, 0)
+            print(f"   {t} | {erl[t]:>5.1f} | {f_:>5} | {f_ - erl[t]:+.1f}")
