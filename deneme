@@ -1,19 +1,16 @@
-SELECT NEDEN,
-       SUM(CASE WHEN SIRA = 1 THEN 1 ELSE 0 END) AS SIRA_1,
-       SUM(CASE WHEN SIRA = 2 THEN 1 ELSE 0 END) AS SIRA_2,
-       SUM(CASE WHEN SIRA = 3 THEN 1 ELSE 0 END) AS SIRA_3,
-       SUM(CASE WHEN SIRA = 4 THEN 1 ELSE 0 END) AS SIRA_4,
-       SUM(CASE WHEN SIRA = 5 THEN 1 ELSE 0 END) AS SIRA_5
-FROM (
-  SELECT h.NEDEN,
-         ROW_NUMBER() OVER (PARTITION BY h.PARTY_ID
-                            ORDER BY k.ISABET_ORANI DESC, h.MAX_PROFILE_PROBABILITY DESC) AS SIRA
-  FROM BNS_CR_HAM h
-  JOIN BNS_CR_KALIB k
-    ON k.MODEL_TYPE_ID = h.MODEL_TYPE_ID
-   AND k.MODEL_SCORE   = h.MODEL_SCORE
-   AND k.DILIM         = h.DILIM
-  WHERE h.DATA_DATE_WEEKLY = DATE '2026-10-30'
-)
-GROUP BY NEDEN
-ORDER BY NEDEN;
+q = "kurumsal"
+for ds in sorted(results):
+    r = (results[ds] or {}).get(q)
+    if not r: continue
+    mi  = r["mip_info"]; cov = mi.get("shift_coverage", {}); asg = mi.get("assignments", {})
+    erl = r.get("erlang_by_slot") or {}
+    gece = sum(n for s, n in asg.items() if n > 0 and str(cov.get(s, {}).get("start", ""))[:5] in ("00:00", "24:00"))
+    erl_gece = max([v for t, v in erl.items() if "00:00" <= t < "07:00"] or [0])
+    erl_07   = {t: erl.get(t, 0) for t in ("07:00", "07:30")}
+    diger_07 = {t: sum(n for s, n in asg.items() if n > 0
+                       and str(cov.get(s, {}).get("start", ""))[:5] not in ("00:00", "24:00")
+                       and t in (cov.get(s, {}).get("slots") or []))
+                for t in ("07:00", "07:30")}
+    print(ds, pd.Timestamp(ds).day_name()[:3], f"| gece atanan {gece} | Erlang gece max {erl_gece:.0f}",
+          f"| Erlang 07:00/07:30 {erl_07['07:00']:.0f}/{erl_07['07:30']:.0f}",
+          f"| 07'de başka vardiyadan {diger_07['07:00']}/{diger_07['07:30']}")
