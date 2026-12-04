@@ -1,227 +1,42 @@
-/* =====================================================================
-   ARAMA NEDENİ – KALİBRASYON AKIŞI (geçmiş isabet oranı yöntemi)
-   ---------------------------------------------------------------------
-   Ön koşul : BNS_MAS2_ACTUAL_REASONS_ALL_03062026_26112026
-              (arayan × hafta, 10 neden kolonu 0/1 – mevcut performans kodu)
-   Öğrenme  : 05.06.2026 – 28.08.2026 haftaları
-   Test     : 30.10.2026 haftası
-   Hafta    : Cuma başlangıçlı; skor Perşembe (T-1) → TRUNC(DATA_DATE+4,'IW')-3
-   Yeniden koşarken önce: DROP TABLE <tablo_adi>;
-   ===================================================================== */
+-- A) Müşteri bazında kart/paket durumu (29.10.2026 itibarıyla)
+CREATE TABLE BNS_BASVURU_DURUM AS
+SELECT PARTY_ID,
+       MAX(CASE WHEN COURIER_DELIVERY_TIME <  DATE '2026-10-30'
+                 AND COURIER_DELIVERY_TIME >= DATE '2026-10-30' - 30
+                 AND (CUSTOMER_DELIVERY_TIME   IS NULL OR CUSTOMER_DELIVERY_TIME   >= DATE '2026-10-30')
+                 AND (PACKAGE_BANK_RETURN_TIME IS NULL OR PACKAGE_BANK_RETURN_TIME >= DATE '2026-10-30')
+                THEN 1 ELSE 0 END) AS KURYEDE,
+       MAX(CASE WHEN PACKAGE_BANK_RETURN_TIME <  DATE '2026-10-30'
+                 AND PACKAGE_BANK_RETURN_TIME >= DATE '2026-10-30' - 30
+                 AND (CUSTOMER_DELIVERY_TIME IS NULL OR CUSTOMER_DELIVERY_TIME >= DATE '2026-10-30')
+                THEN 1 ELSE 0 END) AS IADE,
+       MAX(CASE WHEN CUSTOMER_DELIVERY_TIME <  DATE '2026-10-30'
+                 AND CUSTOMER_DELIVERY_TIME >= DATE '2026-10-30' - 14
+                THEN 1 ELSE 0 END) AS SON14_TESLIM
+FROM 
+WHERE COURIER_DELIVERY_TIME >= DATE '2026-10-30' - 60
+GROUP BY PARTY_ID;
 
-
-/* ---------------------------------------------------------------------
-   1) BNS_CR_GERCEK : gerçek nedenler tek kolonda (arayan × hafta × neden)
-   --------------------------------------------------------------------- */
-CREATE TABLE BNS_CR_GERCEK AS
-SELECT PARTY_ID, DATA_DATE_WEEKLY, 'Borç ödeme işlemleri' AS NEDEN FROM BNS_MAS2_ACTUAL_REASONS_ALL_03062026_26112026 WHERE BORC_ODEME_ISLEMLERI = 1
-UNION ALL
-SELECT PARTY_ID, DATA_DATE_WEEKLY, 'Kredi kartı iptal, iade ve itiraz işlemleri' FROM BNS_MAS2_ACTUAL_REASONS_ALL_03062026_26112026 WHERE KK_IPTAL_IADE_ITIRAZ = 1
-UNION ALL
-SELECT PARTY_ID, DATA_DATE_WEEKLY, 'Kart yetki talimatları' FROM BNS_MAS2_ACTUAL_REASONS_ALL_03062026_26112026 WHERE KART_YETKI_ISLEMLERI = 1
-UNION ALL
-SELECT PARTY_ID, DATA_DATE_WEEKLY, 'Ürün başvurusu' FROM BNS_MAS2_ACTUAL_REASONS_ALL_03062026_26112026 WHERE URUN_BASVURUSU = 1
-UNION ALL
-SELECT PARTY_ID, DATA_DATE_WEEKLY, 'Limit artırma işlemleri' FROM BNS_MAS2_ACTUAL_REASONS_ALL_03062026_26112026 WHERE LIMIT_ISLEMLERI = 1
-UNION ALL
-SELECT PARTY_ID, DATA_DATE_WEEKLY, 'Para transferleri ve ödeme işlemleri' FROM BNS_MAS2_ACTUAL_REASONS_ALL_03062026_26112026 WHERE PARA_TRANS_ODEME_ISLEMLERI = 1
-UNION ALL
-SELECT PARTY_ID, DATA_DATE_WEEKLY, 'Hesap özeti ve borç sorgulama işlemleri' FROM BNS_MAS2_ACTUAL_REASONS_ALL_03062026_26112026 WHERE HESAP_OZETI_BORC_SORGULAMA_ISLEMLERI = 1
-UNION ALL
-SELECT PARTY_ID, DATA_DATE_WEEKLY, 'Şifre işlemleri' FROM BNS_MAS2_ACTUAL_REASONS_ALL_03062026_26112026 WHERE SIFRE_ISLEMLERI = 1
-UNION ALL
-SELECT PARTY_ID, DATA_DATE_WEEKLY, 'Başvuru sonrası işlemler' FROM BNS_MAS2_ACTUAL_REASONS_ALL_03062026_26112026 WHERE BASVURU_SONRASI_ISLEMLER = 1
-UNION ALL
-SELECT PARTY_ID, DATA_DATE_WEEKLY, 'Kredi iptal, iade ve itiraz işlemleri' FROM BNS_MAS2_ACTUAL_REASONS_ALL_03062026_26112026 WHERE KREDI_IPTAL_IADE_ITIRAZ = 1;
-
-
-/* ---------------------------------------------------------------------
-   2) BNS_CR_HAM : arayanların ham model çıktısı + güven dilimi + isabet
-      - müşteri başına haftada 5 satır (5 model)
-      - DILIM : model × cevap içinde olasılığa göre 10 eşit parça (10 = en emin)
-      - ISABET: modelin söylediği neden gerçek nedenlerden biri mi (1/0)
-   --------------------------------------------------------------------- */
-CREATE TABLE BNS_CR_HAM AS
-SELECT h.PARTY_ID,
-       h.DATA_DATE_WEEKLY,
-       h.MODEL_TYPE_ID,
-       h.MODEL_SCORE,
-       h.NEDEN,
-       h.MAX_PROFILE_PROBABILITY,
-       NTILE(10) OVER (PARTITION BY h.MODEL_TYPE_ID, h.MODEL_SCORE
-                       ORDER BY h.MAX_PROFILE_PROBABILITY) AS DILIM,
-       CASE WHEN g.PARTY_ID IS NOT NULL THEN 1 ELSE 0 END AS ISABET
+-- B) Test: her grupta başvuru sonrası için arayanların oranı
+SELECT GRUP,
+       COUNT(*)            AS ARAYAN,
+       SUM(BS)             AS BASVURU_SONRASI_ARAYAN,
+       ROUND(AVG(BS), 3)   AS ORAN
 FROM (
   SELECT a.PARTY_ID,
-         TRUNC(a.DATA_DATE + 4, 'IW') - 3 AS DATA_DATE_WEEKLY,
-         a.MODEL_TYPE_ID,
-         a.MODEL_SCORE,
-         a.MAX_PROFILE_PROBABILITY,
-         x.CALL_REASON AS NEDEN
-  FROM DM_CAD.OUT_MIM_CALL_REASON_MODEL a
-  JOIN DM_CAD.OUT_MIM_CALL_RSN_X_MODEL_SCORE x
-    ON x.MODEL_TYPE_ID = a.MODEL_TYPE_ID
-   AND x.MODEL_SCORE   = a.MODEL_SCORE
-  WHERE (TRUNC(a.DATA_DATE + 4, 'IW') - 3 BETWEEN DATE '2026-06-05' AND DATE '2026-08-28'
-         OR TRUNC(a.DATA_DATE + 4, 'IW') - 3 = DATE '2026-10-30')
-    AND EXISTS (SELECT 1 FROM BNS_CR_GERCEK g2
-                WHERE g2.PARTY_ID = a.PARTY_ID
-                  AND g2.DATA_DATE_WEEKLY = TRUNC(a.DATA_DATE + 4, 'IW') - 3)
-) h
-LEFT JOIN BNS_CR_GERCEK g
-  ON g.PARTY_ID = h.PARTY_ID
- AND g.DATA_DATE_WEEKLY = h.DATA_DATE_WEEKLY
- AND g.NEDEN = h.NEDEN;
-
-
-/* ---------------------------------------------------------------------
-   3) BNS_CR_KALIB : KALİBRASYON TABLOSU (sadece öğrenme dönemi)
-      model × cevap × dilim → geçmiş isabet oranı (= PUAN)
-   --------------------------------------------------------------------- */
-CREATE TABLE BNS_CR_KALIB AS
-SELECT MODEL_TYPE_ID, MODEL_SCORE, NEDEN, DILIM,
-       MIN(MAX_PROFILE_PROBABILITY) AS OLASILIK_ALT,
-       MAX(MAX_PROFILE_PROBABILITY) AS OLASILIK_UST,
-       COUNT(*)                     AS SAYI,
-       ROUND(AVG(ISABET), 4)        AS ISABET_ORANI
-FROM BNS_CR_HAM
-WHERE DATA_DATE_WEEKLY BETWEEN DATE '2026-06-05' AND DATE '2026-08-28'
-GROUP BY MODEL_TYPE_ID, MODEL_SCORE, NEDEN, DILIM;
-
-
-/* ---------------------------------------------------------------------
-   4) BNS_CR_TABAN : nedenlerin taban oranı (öğrenme dönemi)
-      "arayan 100 kişiden kaçı bu neden için arıyor"
-   --------------------------------------------------------------------- */
-CREATE TABLE BNS_CR_TABAN AS
-SELECT g.NEDEN,
-       COUNT(*) / MAX(a.ARAYAN) AS TABAN_ORAN
-FROM BNS_CR_GERCEK g
-CROSS JOIN (SELECT COUNT(*) AS ARAYAN
-            FROM (SELECT DISTINCT PARTY_ID, DATA_DATE_WEEKLY
-                  FROM BNS_CR_GERCEK
-                  WHERE DATA_DATE_WEEKLY BETWEEN DATE '2026-06-05' AND DATE '2026-08-28')) a
-WHERE g.DATA_DATE_WEEKLY BETWEEN DATE '2026-06-05' AND DATE '2026-08-28'
-GROUP BY g.NEDEN;
-
-
-/* ---------------------------------------------------------------------
-   5) BNS_CR_TEST_SIRA : test haftası, her müşterinin 5 nedeni sıralı
-      SIRA     : puana göre (seçilen yöntem)
-      SIRA_KAT : puan/taban'a göre (denendi, eski sisteme benzer çıktı)
-   --------------------------------------------------------------------- */
-CREATE TABLE BNS_CR_TEST_SIRA AS
-SELECT h.PARTY_ID, h.NEDEN, h.ISABET, h.DILIM,
-       k.ISABET_ORANI                AS PUAN,
-       k.ISABET_ORANI / t.TABAN_ORAN AS KAT,
-       ROW_NUMBER() OVER (PARTITION BY h.PARTY_ID
-                          ORDER BY k.ISABET_ORANI DESC, h.MAX_PROFILE_PROBABILITY DESC) AS SIRA,
-       ROW_NUMBER() OVER (PARTITION BY h.PARTY_ID
-                          ORDER BY k.ISABET_ORANI / t.TABAN_ORAN DESC, h.MAX_PROFILE_PROBABILITY DESC) AS SIRA_KAT
-FROM BNS_CR_HAM h
-JOIN BNS_CR_KALIB k
-  ON k.MODEL_TYPE_ID = h.MODEL_TYPE_ID
- AND k.MODEL_SCORE   = h.MODEL_SCORE
- AND k.DILIM         = h.DILIM
-JOIN BNS_CR_TABAN t
-  ON t.NEDEN = h.NEDEN
-WHERE h.DATA_DATE_WEEKLY = DATE '2026-10-30';
-
-
-/* =====================================================================
-   KONTROL SORGULARI (test haftası)
-   ===================================================================== */
-
--- K1) Toplam: 1. tahmin ve ilk 3 isabeti   (beklenen: %28,7 / %56,5; eski %19,9 / %48,9)
-SELECT COUNT(DISTINCT PARTY_ID) AS ARAYAN,
-       ROUND(SUM(CASE WHEN SIRA = 1 THEN ISABET ELSE 0 END) / COUNT(DISTINCT PARTY_ID), 3) AS TOP1_ORAN,
-       ROUND(COUNT(DISTINCT CASE WHEN SIRA <= 3 AND ISABET = 1 THEN PARTY_ID END)
-             / COUNT(DISTINCT PARTY_ID), 3) AS TOP3_ORAN
-FROM BNS_CR_TEST_SIRA;
-
--- K2) Neden × dilim: modelin her nedeni ne kadar tanıdığı (taban oranla kıyasla)
-SELECT s.NEDEN, s.DILIM,
-       COUNT(*)                AS MUSTERI,
-       ROUND(AVG(s.ISABET), 3) AS TEST_ISABET,
-       MAX(s.PUAN)             AS OGRENILEN_ISABET,
-       ROUND(MAX(t.TABAN_ORAN), 3) AS TABAN_ORAN
-FROM BNS_CR_TEST_SIRA s
-JOIN BNS_CR_TABAN t ON t.NEDEN = s.NEDEN
-GROUP BY s.NEDEN, s.DILIM
-ORDER BY s.NEDEN, s.DILIM DESC;
-
--- K3) Eşik tablosu: "puanı X ve üstüne neden ver" → kapsam ve precision
-SELECT KOVA, VERILEN, ISABET,
-       ROUND(ISABET / VERILEN, 3) AS PRECISION,
-       SUM(VERILEN) OVER (ORDER BY KOVA DESC) AS KUM_VERILEN,
-       ROUND(SUM(ISABET) OVER (ORDER BY KOVA DESC)
-           / SUM(VERILEN) OVER (ORDER BY KOVA DESC), 3) AS KUM_PRECISION
-FROM (
-  SELECT FLOOR(PUAN * 20) / 20 AS KOVA, COUNT(*) AS VERILEN, SUM(ISABET) AS ISABET
-  FROM BNS_CR_TEST_SIRA
-  WHERE SIRA = 1
-  GROUP BY FLOOR(PUAN * 20) / 20
+         CASE WHEN d.KURYEDE      = 1 THEN '1_KURYEDE'
+              WHEN d.IADE         = 1 THEN '2_IADE'
+              WHEN d.SON14_TESLIM = 1 THEN '3_SON14_TESLIM'
+              ELSE '4_DIGER' END AS GRUP,
+         NVL(g.BS, 0) AS BS
+  FROM (SELECT DISTINCT PARTY_ID FROM BNS_CR_TEST_SIRA) a
+  LEFT JOIN BNS_BASVURU_DURUM d
+    ON d.PARTY_ID = a.PARTY_ID
+  LEFT JOIN (SELECT PARTY_ID, 1 AS BS
+             FROM BNS_CR_GERCEK
+             WHERE DATA_DATE_WEEKLY = DATE '2026-10-30'
+               AND NEDEN = 'Başvuru sonrası işlemler') g
+    ON g.PARTY_ID = a.PARTY_ID
 )
-ORDER BY KOVA DESC;
-
-
-/* =====================================================================
-   CANLI KULLANIM (her hafta)
-   ===================================================================== */
-
-/* ---------------------------------------------------------------------
-   6) BNS_CR_KALIB_ARALIK : kalibrasyonu yeni haftaya uygulamak için
-      olasılık aralıkları (NTILE yerine sabit sınırlar). Bir kez kurulur,
-      KALIB yenilenince yeniden kurulur.
-   --------------------------------------------------------------------- */
-CREATE TABLE BNS_CR_KALIB_ARALIK AS
-SELECT MODEL_TYPE_ID, MODEL_SCORE, NEDEN, DILIM, ISABET_ORANI,
-       CASE WHEN DILIM = 1 THEN 0 ELSE OLASILIK_ALT END AS ALT_SINIR,
-       NVL(LEAD(OLASILIK_ALT) OVER (PARTITION BY MODEL_TYPE_ID, MODEL_SCORE
-                                    ORDER BY DILIM), 1.01) AS UST_SINIR
-FROM BNS_CR_KALIB;
-
-/* ---------------------------------------------------------------------
-   7) BNS_CR_TAHMIN_HAFTALIK : son skor tarihindeki tüm müşteriler,
-      ilk 3 neden + puan. Her Cuma model koştuktan sonra.
-   --------------------------------------------------------------------- */
-CREATE TABLE BNS_CR_TAHMIN_HAFTALIK AS
-SELECT *
-FROM (
-  SELECT a.PARTY_ID,
-         a.DATA_DATE,
-         k.NEDEN,
-         k.ISABET_ORANI AS PUAN,
-         ROW_NUMBER() OVER (PARTITION BY a.PARTY_ID
-                            ORDER BY k.ISABET_ORANI DESC, a.MAX_PROFILE_PROBABILITY DESC) AS SIRA
-  FROM DM_CAD.OUT_MIM_CALL_REASON_MODEL a
-  JOIN BNS_CR_KALIB_ARALIK k
-    ON k.MODEL_TYPE_ID = a.MODEL_TYPE_ID
-   AND k.MODEL_SCORE   = a.MODEL_SCORE
-   AND a.MAX_PROFILE_PROBABILITY >= k.ALT_SINIR
-   AND a.MAX_PROFILE_PROBABILITY <  k.UST_SINIR
-  WHERE a.DATA_DATE = (SELECT MAX(DATA_DATE) FROM DM_CAD.OUT_MIM_CALL_REASON_MODEL)
-)
-WHERE SIRA <= 3;
-
-
-/* =====================================================================
-   SIRADAKİ: BAŞVURU FİLTRESİ TESTİ
-   BNS_BASVURU_BEKLEYEN = 29.10.2026 itibarıyla başvurusu olup kartı
-   ulaşmamış müşteriler (PARTY_ID) – senin yazacağın sorgu.
-   Beklenti: BEKLEYEN grubunda oran %3'ün çok üstünde olmalı.
-   ===================================================================== */
-SELECT CASE WHEN b.PARTY_ID IS NOT NULL THEN '1_BASVURUSU_BEKLEYEN' ELSE '2_DIGER' END AS GRUP,
-       COUNT(*)                    AS ARAYAN,
-       SUM(NVL(g.BS, 0))           AS BASVURU_SONRASI_ARAYAN,
-       ROUND(AVG(NVL(g.BS, 0)), 3) AS ORAN
-FROM (SELECT DISTINCT PARTY_ID FROM BNS_CR_TEST_SIRA) a
-LEFT JOIN (SELECT DISTINCT PARTY_ID FROM BNS_BASVURU_BEKLEYEN) b
-  ON b.PARTY_ID = a.PARTY_ID
-LEFT JOIN (SELECT PARTY_ID, 1 AS BS
-           FROM BNS_CR_GERCEK
-           WHERE DATA_DATE_WEEKLY = DATE '2026-10-30'
-             AND NEDEN = 'Başvuru sonrası işlemler') g
-  ON g.PARTY_ID = a.PARTY_ID
-GROUP BY CASE WHEN b.PARTY_ID IS NOT NULL THEN '1_BASVURUSU_BEKLEYEN' ELSE '2_DIGER' END
-ORDER BY 1;
+GROUP BY GRUP
+ORDER BY GRUP;
