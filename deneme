@@ -1,14 +1,80 @@
-q = "kurumsal"
-for ds in ("2026-11-01", "2026-11-08"):
-    mi  = results[ds][q]["mip_info"]; cov = mi["shift_coverage"]; asg = mi["assignments"]
-    erl = results[ds][q]["erlang_by_slot"]; fiili = mi.get("fiili_by_slot", {})
-    print(f"\n=== {ds} ===  gece civarı vardiyalar:")
-    for s, n in asg.items():
-        st = str(cov.get(s, {}).get("start", ""))[:5]
-        if n > 0 and (st in ("00:00", "24:00") or st >= "16:00" or st < "08:00"):
-            print(f"   {s:<20} {st}-{str(cov[s].get('end',''))[:5]}  kişi {n}")
-    print("   slot  | Erlang | sahada (fiili) | fark")
-    for t in sorted(erl):
-        if t < "08:00":
-            f_ = fiili.get(t, 0)
-            print(f"   {t} | {erl[t]:>5.1f} | {f_:>5} | {f_ - erl[t]:+.1f}")
+WITH TABAN AS (
+  SELECT NEDEN,
+         COUNT(*) / (SELECT COUNT(*) FROM (SELECT DISTINCT PARTY_ID, DATA_DATE_WEEKLY
+                                           FROM BNS_CR_GERCEK
+                                           WHERE DATA_DATE_WEEKLY BETWEEN DATE '2026-06-05' AND DATE '2026-08-28')) AS TABAN_ORAN
+  FROM BNS_CR_GERCEK
+  WHERE DATA_DATE_WEEKLY BETWEEN DATE '2026-06-05' AND DATE '2026-08-28'
+  GROUP BY NEDEN
+),
+YENI_SIRALI AS (
+  SELECT h.PARTY_ID, h.NEDEN,
+         ROW_NUMBER() OVER (PARTITION BY h.PARTY_ID
+                            ORDER BY k.ISABET_ORANI DESC, h.MAX_PROFILE_PROBABILITY DESC) AS SIRA,
+         ROW_NUMBER() OVER (PARTITION BY h.PARTY_ID
+                            ORDER BY k.ISABET_ORANI / t.TABAN_ORAN DESC, h.MAX_PROFILE_PROBABILITY DESC) AS SIRA_KAT
+  FROM BNS_CR_HAM h
+  JOIN BNS_CR_KALIB k
+    ON k.MODEL_TYPE_ID = h.MODEL_TYPE_ID
+   AND k.MODEL_SCORE   = h.MODEL_SCORE
+   AND k.DILIM         = h.DILIM
+  JOIN TABAN t
+    ON t.NEDEN = h.NEDEN
+  WHERE h.DATA_DATE_WEEKLY = DATE '2026-10-30'
+),
+KITLE AS (
+  SELECT DISTINCT PARTY_ID FROM YENI_SIRALI
+),
+TAHMINLER AS (
+  SELECT '1_ESKI' AS YONTEM, e.PARTY_ID, e.CALL_REASON_1 AS NEDEN
+  FROM DM_CAD.OUT_MIM_CALL_REASON_ADJ_MODEL e
+  WHERE TRUNC(e.DATA_DATE + 4, 'IW') - 3 = DATE '2026-10-30'
+    AND e.PARTY_ID IN (SELECT PARTY_ID FROM KITLE)
+  UNION ALL
+  SELECT '2_YENI', PARTY_ID, NEDEN FROM YENI_SIRALI WHERE SIRA = 1
+  UNION ALL
+  SELECT '3_YENI_KAT', PARTY_ID, NEDEN FROM YENI_SIRALI WHERE SIRA_KAT = 1
+),
+GERCEK AS (
+  SELECT PARTY_ID, NEDEN
+  FROM BNS_CR_GERCEK
+  WHERE DATA_DATE_WEEKLY = DATE '2026-10-30'
+    AND PARTY_ID IN (SELECT PARTY_ID FROM KITLE)
+),
+P AS (
+  SELECT t.YONTEM, t.NEDEN,
+         COUNT(*) AS TAHMIN_SAYI,
+         SUM(CASE WHEN g.PARTY_ID IS NOT NULL THEN 1 ELSE 0 END) AS ISABET
+  FROM TAHMINLER t
+  LEFT JOIN GERCEK g
+    ON g.PARTY_ID = t.PARTY_ID
+   AND g.NEDEN    = t.NEDEN
+  GROUP BY t.YONTEM, t.NEDEN
+),
+G AS (
+  SELECT NEDEN, COUNT(*) AS GERCEK_SAYI FROM GERCEK GROUP BY NEDEN
+),
+Y AS (
+  SELECT DISTINCT YONTEM FROM TAHMINLER
+)
+SELECT y.YONTEM,
+       g.NEDEN,
+       g.GERCEK_SAYI,
+       NVL(p.TAHMIN_SAYI, 0) AS TAHMIN_SAYI,
+       NVL(p.ISABET, 0)      AS ISABET,
+       ROUND(p.ISABET / p.TAHMIN_SAYI, 3)         AS PRECISION,
+       ROUND(NVL(p.ISABET, 0) / g.GERCEK_SAYI, 3) AS RECALL
+FROM Y
+CROSS JOIN G
+LEFT JOIN P p
+  ON p.YONTEM = y.YONTEM
+ AND p.NEDEN  = g.NEDEN
+UNION ALL
+SELECT p.YONTEM, '** TOPLAM **', t.N,
+       SUM(p.TAHMIN_SAYI), SUM(p.ISABET),
+       ROUND(SUM(p.ISABET) / SUM(p.TAHMIN_SAYI), 3),
+       ROUND(SUM(p.ISABET) / t.N, 3)
+FROM P p
+CROSS JOIN (SELECT COUNT(*) AS N FROM GERCEK) t
+GROUP BY p.YONTEM, t.N
+ORDER BY 2, 1;
