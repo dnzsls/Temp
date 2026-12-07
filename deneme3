@@ -1,22 +1,3 @@
-SELECT COUNT(*)                     AS CAGRI,
-       COUNT(DISTINCT PARTY_ID)     AS KISI,
-       SUM(SAATSIZ)                 AS SAATSIZ_CAGRI,
-       SUM(ESLESTI_14G)             AS PAKETLE_ESLESEN,
-       COUNT(*) - SUM(ESLESTI_14G)  AS ESLESMEYEN
-FROM (
-  SELECT c.PARTY_ID,
-         CASE WHEN c.ARAMA_ZAMANI = TRUNC(c.ARAMA_ZAMANI) THEN 1 ELSE 0 END AS SAATSIZ,
-         CASE WHEN EXISTS (SELECT 1 FROM BNS_BS_PAKET p
-                           WHERE p.PARTY_ID = c.PARTY_ID
-                             AND c.ARAMA_ZAMANI >= TRUNC(p.KURYE_CIKIS)     -- aynı gün dahil
-                             AND c.ARAMA_ZAMANI <  p.KURYE_CIKIS + 14)
-              THEN 1 ELSE 0 END AS ESLESTI_14G
-  FROM BNS_BS_CAGRI c
-  WHERE c.ARAMA_ZAMANI >= DATE '2026-10-01'
-    AND c.ARAMA_ZAMANI <  DATE '2026-11-13'
-);
-
-
 
 /* =====================================================================
    BAŞVURU SONRASI (KURYE) ARAMALARI – OLAY ANALİZİ
@@ -80,31 +61,34 @@ GROUP BY CASE WHEN IADE IS NOT NULL AND IADE < KURYE_CIKIS + 14 THEN '4_IADE'
 ORDER BY 1;
 
 
-/* ---------------------------------------------------------------------
-   4) Kart/kurye bildirimleri (olay tablosu)
-   !!! İKİ YERİ DÜZELT:
-       - FROM satırına tablonun tam adını yaz
-       - CLIENT_NO, PARTY_ID ile aynı değilse eşleme tablosuyla PARTY_ID'ye çevir
-   --------------------------------------------------------------------- */
+-- 4a) Kitle: paketi olan + başvuru sonrası arayan (UNION tekrarları atar)
+CREATE TABLE BNS_BS_KITLE AS
+SELECT PARTY_ID FROM BNS_BS_PAKET
+UNION
+SELECT PARTY_ID FROM BNS_BS_CAGRI;
+
+-- 4b) Bildirimler: sadece kitle
 CREATE TABLE BNS_BS_BILDIRIM AS
-SELECT CLIENT_NO              AS PARTY_ID,
-       EVENT_DEFINITION_CODE  AS KANAL,
-       EVENT_START_DATE       AS MESAJ_ZAMANI,
-       CASE WHEN DESCRIPTION LIKE '%444%'                                    THEN '1_ARAYIN_DIYOR'
-            WHEN DESCRIPTION LIKE '%iade olmu%'                              THEN '2_IADE'
-            WHEN DESCRIPTION LIKE '%ayip%'  OR DESCRIPTION LIKE '%ayıp%'     THEN '3_KAYIP_CALINTI'
-            WHEN DESCRIPTION LIKE '%enilen%'                                 THEN '4_YENILEME'
-            WHEN DESCRIPTION LIKE '%asil%'  OR DESCRIPTION LIKE '%asıl%'     THEN '5_BASIM'
-            WHEN DESCRIPTION LIKE '%uryeye teslim%'                          THEN '6_KURYEYE_TESLIM'
-            WHEN DESCRIPTION LIKE '%Ptt%'   OR DESCRIPTION LIKE '%PTT%'      THEN '7_PTT'
+SELECT o.CLIENT_NO              AS PARTY_ID,
+       o.EVENT_DEFINITION_CODE  AS KANAL,
+       o.EVENT_START_DATE       AS MESAJ_ZAMANI,
+       CASE WHEN o.DESCRIPTION LIKE '%444%'                                    THEN '1_ARAYIN_DIYOR'
+            WHEN o.DESCRIPTION LIKE '%iade olmu%'                              THEN '2_IADE'
+            WHEN o.DESCRIPTION LIKE '%ayip%'  OR o.DESCRIPTION LIKE '%ayıp%'   THEN '3_KAYIP_CALINTI'
+            WHEN o.DESCRIPTION LIKE '%enilen%'                                 THEN '4_YENILEME'
+            WHEN o.DESCRIPTION LIKE '%asil%'  OR o.DESCRIPTION LIKE '%asıl%'   THEN '5_BASIM'
+            WHEN o.DESCRIPTION LIKE '%uryeye teslim%'                          THEN '6_KURYEYE_TESLIM'
+            WHEN o.DESCRIPTION LIKE '%Ptt%'   OR o.DESCRIPTION LIKE '%PTT%'    THEN '7_PTT'
             ELSE '9_DIGER' END AS KATEGORI
-FROM ODS_DWLIVE.OLAY_TABLOSU_TAM_ADI          -- <<< BURAYI DÜZELT
-WHERE EVENT_DEFINITION_CODE IN ('MUSTERI_BILGILENDIRME_SMS',
-                                'MUSTERI_BILGILENDIRME_PUSH',
-                                'MUSTERI_BILGILENDIRME_EPOSTA')
-  AND EVENT_START_DATE >= DATE '2026-09-24'
-  AND EVENT_START_DATE <  DATE '2026-11-27'
-  AND (DESCRIPTION LIKE '%art%');             -- kart / kartınız / kartiniz
+FROM ODS_DWLIVE.OLAY_TABLOSU_TAM_ADI o          -- <<< tam adı yaz
+WHERE o.EVENT_DEFINITION_CODE IN ('MUSTERI_BILGILENDIRME_SMS',
+                                  'MUSTERI_BILGILENDIRME_PUSH',
+                                  'MUSTERI_BILGILENDIRME_EPOSTA')
+  AND o.EVENT_START_DATE >= DATE '2026-09-24'
+  AND o.EVENT_START_DATE <  DATE '2026-11-27'
+  AND o.DESCRIPTION LIKE '%art%'
+  AND EXISTS (SELECT 1 FROM BNS_BS_KITLE k
+              WHERE k.PARTY_ID = o.CLIENT_NO);
 
 
 /* ---------------------------------------------------------------------
