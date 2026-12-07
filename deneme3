@@ -21,20 +21,21 @@ INNER JOIN DM_CAD.OUT_MIM_CALL_RSN_X_MODEL_SCORE x
 WHERE x.CALL_REASON = 'Borç ödeme işlemleri'
   AND TRUNC(h.DATA_DATE + 4, 'IW') - 3 = DATE '2026-10-30';
 
--- 3) Borç ödeme aramaları
+-- 3) Borç ödeme aramaları (ana grup: KK + EH + KREDI)
 CREATE TABLE BNS_BOG_CAGRI AS
-SELECT PARTY_ID, TRANSACTION_TIME AS ARAMA_ZAMANI
+SELECT PARTY_ID,
+       TRANSACTION_TIME               AS ARAMA_ZAMANI,
+       CALL_REASON_DETAIL_GROUP_VALUE AS ALT_NEDEN
 FROM DM_CAD.MVA_MIM_CALL_RSN_TARGET_WEEKLY
 WHERE TRANSACTION_TIME >= DATE '2026-10-19'
   AND TRANSACTION_TIME <  DATE '2026-11-17'
-  AND (   CALL_REASON_DETAIL_GROUP_VALUE LIKE '%Borç Ödeme%'
-       OR CALL_REASON_DETAIL_GROUP_VALUE LIKE '%Borcu Odeme%'
-       OR CALL_REASON_DETAIL_GROUP_VALUE LIKE '%Asgari Ödeme%');
+  AND CALL_REASON_TRX_GRP_VAL = 'BORC_ODEME_ISLEMLERI';
 
 
 -- A) Aramalar son ödeme tarihinden kaç gün önce/sonra geliyor?
 SELECT TRUNC(c.ARAMA_ZAMANI) - TRUNC(e.SON_ODEME) AS GUN_FARKI,
-       COUNT(*) AS CAGRI
+       COUNT(*) AS TOPLAM,
+       SUM(CASE WHEN c.ALT_NEDEN = 'KK_BORC_ODEME_ISLEMLERI' THEN 1 ELSE 0 END) AS KK
 FROM BNS_BOG_EKSTRE e
 INNER JOIN BNS_BOG_CAGRI c
    ON c.PARTY_ID = e.PARTY_ID
@@ -43,7 +44,8 @@ INNER JOIN BNS_BOG_CAGRI c
 GROUP BY TRUNC(c.ARAMA_ZAMANI) - TRUNC(e.SON_ODEME)
 ORDER BY 1;
 
--- B) Model dilimine göre son ödeme ±3 günde arama oranı (boş dilim = model borç ödeme dememiş)
+
+-- B) Model dilimine göre son ödeme ±3 günde borç ödeme arama oranı (boş dilim = model dememiş)
 SELECT m.DILIM,
        COUNT(*)                      AS KISI,
        SUM(x.ARADI)                  AS ARAYAN,
