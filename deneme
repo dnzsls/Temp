@@ -1,27 +1,28 @@
-SELECT AILE,
-       COUNT(DISTINCT CAGRI_ID) AS CAGRI,
-       COUNT(*)                 AS MESAJ
+SELECT DURUM, COUNT(*) AS CAGRI
 FROM (
-  SELECT c.PARTY_ID || TO_CHAR(c.ARAMA_ZAMANI, 'YYYYMMDDHH24MISS') AS CAGRI_ID,
-         CASE WHEN o.DESCRIPTION LIKE '%teslim edilememi%'
-                OR o.DESCRIPTION LIKE '%ncel olmad%'             THEN '1_TESLIM_EDILEMEDI'
-              WHEN o.DESCRIPTION LIKE '%kuryeye teslim edil%'    THEN '2_KURYEYE_VERILDI'
-              WHEN o.DESCRIPTION LIKE '%teslim alma%beklemeden%' THEN '3_ONAY_BEKLEMEDEN_KULLAN'
-              WHEN o.DESCRIPTION LIKE '%vurunuz onaylan%'        THEN '4_BASVURU_ONAYLANDI'
-              WHEN o.DESCRIPTION LIKE '%talebiniz%ula%'
-                OR o.DESCRIPTION LIKE '%yenilenm%'               THEN '5_TALEP_YENILEME'
-              ELSE '9_DIGER' END AS AILE
+  SELECT c.PARTY_ID, c.ARAMA_ZAMANI,
+         CASE WHEN MAX(CASE WHEN o.DESCRIPTION LIKE '%teslim edilememi%'
+                              OR o.DESCRIPTION LIKE '%ncel olmad%'
+                              OR o.DESCRIPTION LIKE '%kuryeye teslim edil%'
+                              OR o.DESCRIPTION LIKE '%teslim alma%beklemeden%'
+                              OR o.DESCRIPTION LIKE '%vurunuz onaylan%'
+                              OR o.DESCRIPTION LIKE '%talebiniz%ula%'
+                              OR o.DESCRIPTION LIKE '%yenilenm%'
+                            THEN 1 ELSE 0 END) = 1   THEN '1_AILE_MESAJI_ALMIS'
+              WHEN COUNT(o.CLIENT_NO) > 0            THEN '2_SADECE_DIGER'
+              ELSE                                        '3_HIC_MESAJ_YOK' END AS DURUM
   FROM BNS_BS_CAGRI c
-  INNER JOIN ODS_DWLIVE.OLAY_TABLOSU_TAM_ADI o        -- <<< tam adı yaz
+  LEFT JOIN ODS_DWLIVE.OLAY_TABLOSU_TAM_ADI o        -- <<< tam adı yaz
      ON o.CLIENT_NO = c.PARTY_ID
     AND o.EVENT_START_DATE >= c.ARAMA_ZAMANI - 3
     AND o.EVENT_START_DATE <  c.ARAMA_ZAMANI
-  WHERE c.ARAMA_ZAMANI >= DATE '2026-10-01'
-    AND c.ARAMA_ZAMANI <  DATE '2026-11-13'
     AND o.EVENT_START_DATE >= DATE '2026-09-28'
     AND o.EVENT_START_DATE <  DATE '2026-11-13'
     AND o.EVENT_DEFINITION_CODE IN ('MUSTERI_BILGILENDIRME_SMS',
                                     'MUSTERI_BILGILENDIRME_PUSH')
+  WHERE c.ARAMA_ZAMANI >= DATE '2026-10-01'
+    AND c.ARAMA_ZAMANI <  DATE '2026-11-13'
+  GROUP BY c.PARTY_ID, c.ARAMA_ZAMANI
 )
-GROUP BY AILE
-ORDER BY AILE;
+GROUP BY DURUM
+ORDER BY 1;
