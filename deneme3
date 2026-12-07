@@ -1,42 +1,32 @@
-DROP TABLE BNS_BOT_OLS;
-
--- Listedeki herkesin arama olasılığı
-CREATE TABLE BNS_BOT_OLS AS
-SELECT s.PARTY_ID, s.PROFILE_PROBABILITY_1 AS ARAMA_OLASILIGI
-FROM DM_CAD.OUT_MIM_CALL_ESTIMATION_MODEL s
-INNER JOIN BNS_BOT_LISTE l ON l.PARTY_ID = s.PARTY_ID
-CROSS JOIN BNS_BOT_TARIH t
-WHERE s.DATA_DATE = t.SKOR_TARIHI;
-
--- S3) Arama olasılığı aralıklarına göre performans (yukarıdan aşağı birikimli)
-SELECT ARALIK, KISI, SKOR1_KISI, ARAYAN,
-       ROUND(1000 * ARAYAN / KISI, 1)                         AS BINDE_ARAYAN,
-       SUM(KISI)   OVER (ORDER BY ARALIK DESC ROWS UNBOUNDED PRECEDING) AS TOPLAM_KISI,
-       SUM(ARAYAN) OVER (ORDER BY ARALIK DESC ROWS UNBOUNDED PRECEDING) AS TOPLAM_ARAYAN
+-- S4) İki model birlikte: arama olasılığı × neden dilimi
+SELECT ARAMA_ARALIK, NEDEN_ARALIK, KISI, ARAYAN,
+       ROUND(100 * ARAYAN / KISI, 1) AS YUZDE_ARAYAN,
+       SUM(KISI)   OVER (ORDER BY ARAYAN / KISI DESC ROWS UNBOUNDED PRECEDING) AS TOPLAM_KISI,
+       SUM(ARAYAN) OVER (ORDER BY ARAYAN / KISI DESC ROWS UNBOUNDED PRECEDING) AS TOPLAM_ARAYAN
 FROM (
-  SELECT CASE
-           WHEN o.ARAMA_OLASILIGI >= 0.9 THEN '6) %90+'
-           WHEN o.ARAMA_OLASILIGI >= 0.8 THEN '5) %80-90'
-           WHEN o.ARAMA_OLASILIGI >= 0.7 THEN '4) %70-80'
-           WHEN o.ARAMA_OLASILIGI >= 0.6 THEN '3) %60-70'
-           WHEN o.ARAMA_OLASILIGI >= 0.5 THEN '2) %50-60'
-           WHEN o.ARAMA_OLASILIGI IS NOT NULL THEN '1) %50 alti'
-           ELSE '0) skor yok'
-         END AS ARALIK,
-         COUNT(*)                                          AS KISI,
-         SUM(CASE WHEN l.ARAMA_SKOR = 1 THEN 1 ELSE 0 END) AS SKOR1_KISI,
-         COUNT(c.PARTY_ID)                                 AS ARAYAN
-  FROM BNS_BOT_LISTE l
-  LEFT JOIN BNS_BOT_OLS   o ON o.PARTY_ID = l.PARTY_ID
-  LEFT JOIN BNS_BOT_CAGRI c ON c.PARTY_ID = l.PARTY_ID
-  GROUP BY CASE
-           WHEN o.ARAMA_OLASILIGI >= 0.9 THEN '6) %90+'
-           WHEN o.ARAMA_OLASILIGI >= 0.8 THEN '5) %80-90'
-           WHEN o.ARAMA_OLASILIGI >= 0.7 THEN '4) %70-80'
-           WHEN o.ARAMA_OLASILIGI >= 0.6 THEN '3) %60-70'
-           WHEN o.ARAMA_OLASILIGI >= 0.5 THEN '2) %50-60'
-           WHEN o.ARAMA_OLASILIGI IS NOT NULL THEN '1) %50 alti'
-           ELSE '0) skor yok'
-         END
+  SELECT ARAMA_ARALIK, NEDEN_ARALIK,
+         COUNT(*)        AS KISI,
+         SUM(ARADI)      AS ARAYAN
+  FROM (
+    SELECT CASE
+             WHEN o.ARAMA_OLASILIGI >= 0.8 THEN 'A) %80+'
+             WHEN o.ARAMA_OLASILIGI >= 0.7 THEN 'B) %70-80'
+             WHEN o.ARAMA_OLASILIGI >= 0.6 THEN 'C) %60-70'
+             WHEN o.ARAMA_OLASILIGI >= 0.5 THEN 'D) %50-60'
+             ELSE                               'E) %50 alti'
+           END AS ARAMA_ARALIK,
+           CASE
+             WHEN l.NEDEN_DILIM = 10           THEN '1) dilim 10'
+             WHEN l.NEDEN_DILIM IN (8, 9)      THEN '2) dilim 8-9'
+             WHEN l.NEDEN_DILIM BETWEEN 5 AND 7 THEN '3) dilim 5-7'
+             WHEN l.NEDEN_DILIM BETWEEN 1 AND 4 THEN '4) dilim 1-4'
+             ELSE                                    '5) demedi'
+           END AS NEDEN_ARALIK,
+           CASE WHEN c.PARTY_ID IS NOT NULL THEN 1 ELSE 0 END AS ARADI
+    FROM BNS_BOT_LISTE l
+    INNER JOIN BNS_BOT_OLS  o ON o.PARTY_ID = l.PARTY_ID
+    LEFT JOIN BNS_BOT_CAGRI c ON c.PARTY_ID = l.PARTY_ID
+  )
+  GROUP BY ARAMA_ARALIK, NEDEN_ARALIK
 )
-ORDER BY ARALIK DESC;
+ORDER BY YUZDE_ARAYAN DESC;
