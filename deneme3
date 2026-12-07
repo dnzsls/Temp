@@ -1,29 +1,24 @@
--- Hangi skor tarihleri var? (12.11'e en yakın olanı kullanacağız)
-SELECT DATA_DATE, COUNT(*)
-FROM DM_CAD.OUT_MIM_CALL_ESTIMATION_MODEL
-WHERE DATA_DATE >= TO_DATE('01092026 00:00:00', 'DDMMYYYY hh24:mi:ss')
-GROUP BY DATA_DATE
-ORDER BY DATA_DATE;
+DROP TABLE BNS_BOG_ARAMA;
 
--- 4) Son ödeme kitlesinin arama ihtimali dilimi (10 = en çok arayacak)
 CREATE TABLE BNS_BOG_ARAMA AS
 SELECT PARTY_ID,
+       ADJUSTED_MODEL_SCORE                            AS ADJ_SKOR,
        NTILE(10) OVER (ORDER BY PROFILE_PROBABILITY_1) AS ARAMA_DILIM
 FROM DM_CAD.OUT_MIM_CALL_ESTIMATION_MODEL
-WHERE DATA_DATE = (SELECT MAX(DATA_DATE)
-                   FROM DM_CAD.OUT_MIM_CALL_ESTIMATION_MODEL
-                   WHERE DATA_DATE <= TO_DATE('12112026 00:00:00', 'DDMMYYYY hh24:mi:ss'))
+WHERE DATA_DATE = TO_DATE('12112026 00:00:00', 'DDMMYYYY hh24:mi:ss')
   AND PARTY_ID IN (SELECT PARTY_ID FROM BNS_BOG_EKSTRE);
 
--- C) Arama ihtimali × neden modeli: son ödeme ±3 günde borç ödeme arama oranı (binde)
-SELECT a.ARAMA_DILIM,
+-- D) Arama modeli "arar" (1) / "aramaz" (0) × neden modeli
+SELECT a.ADJ_SKOR,
        COUNT(*)                                                                  AS KISI,
+       SUM(x.ARADI)                                                              AS ARAYAN,
        ROUND(1000 * AVG(x.ARADI), 1)                                             AS BINDE_TUMU,
        ROUND(1000 * AVG(CASE WHEN m.DILIM >= 8            THEN x.ARADI END), 1)  AS NEDEN_UST_8_10,
        ROUND(1000 * AVG(CASE WHEN m.DILIM BETWEEN 4 AND 7 THEN x.ARADI END), 1)  AS NEDEN_ORTA_4_7,
        ROUND(1000 * AVG(CASE WHEN m.DILIM <= 3            THEN x.ARADI END), 1)  AS NEDEN_ALT_1_3,
        ROUND(1000 * AVG(CASE WHEN m.DILIM IS NULL         THEN x.ARADI END), 1)  AS NEDEN_DEMEMIS,
-       SUM(CASE WHEN m.DILIM >= 8 THEN 1 ELSE 0 END)                             AS KISI_NEDEN_UST
+       SUM(CASE WHEN m.DILIM >= 8 THEN 1 ELSE 0 END)                             AS KISI_NEDEN_UST,
+       SUM(CASE WHEN a.ARAMA_DILIM = 10 THEN 1 ELSE 0 END)                       AS KISI_ARAMA_DILIM10
 FROM (
   SELECT e.PARTY_ID,
          MAX(CASE WHEN c.PARTY_ID IS NOT NULL THEN 1 ELSE 0 END) AS ARADI
@@ -35,6 +30,6 @@ FROM (
   GROUP BY e.PARTY_ID
 ) x
 LEFT JOIN BNS_BOG_MODEL m ON m.PARTY_ID = x.PARTY_ID
-LEFT JOIN BNS_BOG_ARAMA a ON a.PARTY_ID = x.PARTY_ID
-GROUP BY a.ARAMA_DILIM
-ORDER BY a.ARAMA_DILIM DESC NULLS LAST;
+INNER JOIN BNS_BOG_ARAMA a ON a.PARTY_ID = x.PARTY_ID
+GROUP BY a.ADJ_SKOR
+ORDER BY a.ADJ_SKOR DESC;
