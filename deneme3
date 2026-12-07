@@ -61,13 +61,14 @@ GROUP BY CASE WHEN IADE IS NOT NULL AND IADE < KURYE_CIKIS + 14 THEN '4_IADE'
 ORDER BY 1;
 
 
--- 4a) Kitle: paketi olan + başvuru sonrası arayan (UNION tekrarları atar)
+
+-- 4a) Kitle (oluşturduysan atla)
 CREATE TABLE BNS_BS_KITLE AS
 SELECT PARTY_ID FROM BNS_BS_PAKET
 UNION
 SELECT PARTY_ID FROM BNS_BS_CAGRI;
 
--- 4b) Bildirimler: sadece kitle
+-- 4b) Bildirimler: kitleyle inner join
 CREATE TABLE BNS_BS_BILDIRIM AS
 SELECT o.CLIENT_NO              AS PARTY_ID,
        o.EVENT_DEFINITION_CODE  AS KANAL,
@@ -81,14 +82,14 @@ SELECT o.CLIENT_NO              AS PARTY_ID,
             WHEN o.DESCRIPTION LIKE '%Ptt%'   OR o.DESCRIPTION LIKE '%PTT%'    THEN '7_PTT'
             ELSE '9_DIGER' END AS KATEGORI
 FROM ODS_DWLIVE.OLAY_TABLOSU_TAM_ADI o          -- <<< tam adı yaz
+INNER JOIN BNS_BS_KITLE k
+   ON k.PARTY_ID = o.CLIENT_NO
 WHERE o.EVENT_DEFINITION_CODE IN ('MUSTERI_BILGILENDIRME_SMS',
                                   'MUSTERI_BILGILENDIRME_PUSH',
                                   'MUSTERI_BILGILENDIRME_EPOSTA')
   AND o.EVENT_START_DATE >= DATE '2026-09-24'
   AND o.EVENT_START_DATE <  DATE '2026-11-27'
-  AND o.DESCRIPTION LIKE '%art%'
-  AND EXISTS (SELECT 1 FROM BNS_BS_KITLE k
-              WHERE k.PARTY_ID = o.CLIENT_NO);
+  AND o.DESCRIPTION LIKE '%art%';
 
 
 /* ---------------------------------------------------------------------
