@@ -10,16 +10,15 @@ WHERE a.STATEMENT_DATE >= DATE '2026-10-01'
   AND a.CURR_TERM_DEBT_AMOUNT_TL > 0
 GROUP BY TO_NUMBER(b.PRIMARY_OWNER_PARTY_ID);
 
--- 2) 30.10 haftasında model kime borç ödeme demiş, hangi dilimde
+-- 2) 30.10 haftasında model kime borç ödeme demiş, olasılığa göre 10 dilim (10 = en emin)
 CREATE TABLE BNS_BOG_MODEL AS
-SELECT h.PARTY_ID, k.DILIM
+SELECT h.PARTY_ID,
+       NTILE(10) OVER (ORDER BY h.MAX_PROFILE_PROBABILITY) AS DILIM
 FROM DM_CAD.OUT_MIM_CALL_REASON_MODEL h
-INNER JOIN BNS_CR_KALIB_ARALIK k
-   ON k.MODEL_TYPE_ID = h.MODEL_TYPE_ID
-  AND k.MODEL_SCORE   = h.MODEL_SCORE
-  AND h.MAX_PROFILE_PROBABILITY >= k.ALT_SINIR
-  AND h.MAX_PROFILE_PROBABILITY <  k.UST_SINIR
-WHERE k.NEDEN = 'Borç ödeme işlemleri'
+INNER JOIN DM_CAD.OUT_MIM_CALL_RSN_X_MODEL_SCORE x
+   ON x.MODEL_TYPE_ID = h.MODEL_TYPE_ID
+  AND x.MODEL_SCORE   = h.MODEL_SCORE
+WHERE x.CALL_REASON = 'Borç ödeme işlemleri'
   AND TRUNC(h.DATA_DATE + 4, 'IW') - 3 = DATE '2026-10-30';
 
 -- 3) Borç ödeme aramaları
@@ -44,7 +43,7 @@ INNER JOIN BNS_BOG_CAGRI c
 GROUP BY TRUNC(c.ARAMA_ZAMANI) - TRUNC(e.SON_ODEME)
 ORDER BY 1;
 
--- B) Model dilimine göre son ödeme ±3 günde arama oranı (boş dilim = model dememiş)
+-- B) Model dilimine göre son ödeme ±3 günde arama oranı (boş dilim = model borç ödeme dememiş)
 SELECT m.DILIM,
        COUNT(*)                      AS KISI,
        SUM(x.ARADI)                  AS ARAYAN,
