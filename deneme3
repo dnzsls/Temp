@@ -1,3 +1,23 @@
+SELECT COUNT(*)                     AS CAGRI,
+       COUNT(DISTINCT PARTY_ID)     AS KISI,
+       SUM(SAATSIZ)                 AS SAATSIZ_CAGRI,
+       SUM(ESLESTI_14G)             AS PAKETLE_ESLESEN,
+       COUNT(*) - SUM(ESLESTI_14G)  AS ESLESMEYEN
+FROM (
+  SELECT c.PARTY_ID,
+         CASE WHEN c.ARAMA_ZAMANI = TRUNC(c.ARAMA_ZAMANI) THEN 1 ELSE 0 END AS SAATSIZ,
+         CASE WHEN EXISTS (SELECT 1 FROM BNS_BS_PAKET p
+                           WHERE p.PARTY_ID = c.PARTY_ID
+                             AND c.ARAMA_ZAMANI >= TRUNC(p.KURYE_CIKIS)     -- aynı gün dahil
+                             AND c.ARAMA_ZAMANI <  p.KURYE_CIKIS + 14)
+              THEN 1 ELSE 0 END AS ESLESTI_14G
+  FROM BNS_BS_CAGRI c
+  WHERE c.ARAMA_ZAMANI >= DATE '2026-10-01'
+    AND c.ARAMA_ZAMANI <  DATE '2026-11-13'
+);
+
+
+
 /* =====================================================================
    BAŞVURU SONRASI (KURYE) ARAMALARI – OLAY ANALİZİ
    Dönem: kurye çıkışı 01.10–12.11.2026, her paket 14 gün takip
