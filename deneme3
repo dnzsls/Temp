@@ -1,21 +1,18 @@
--- G1) Son ödemesi 02.11–08.11 arasında olan, borcu olan kart müşterileri
+-- 1) Son ödemesi 02.11–08.11 arasında olan, borcu olan kart müşterileri
 CREATE TABLE BNS_BOG_EKSTRE AS
 SELECT TO_NUMBER(b.PRIMARY_OWNER_PARTY_ID) AS PARTY_ID,
-       MIN(a.DUE_DATE)                     AS SON_ODEME,
-       SUM(a.CURR_TERM_DEBT_AMOUNT_TL)     AS DONEM_BORCU_TL
+       MIN(a.DUE_DATE)                     AS SON_ODEME
 FROM EDW.CON_CC_STATEMENT a
 INNER JOIN EDW.CON_CREDIT_CARD b ON a.CONTRACT_ID = b.CONTRACT_ID
 WHERE a.STATEMENT_DATE >= DATE '2026-10-01'
-  AND a.STATEMENT_DATE <  DATE '2026-11-09'
-  AND a.DUE_DATE       >= DATE '2026-11-02'
-  AND a.DUE_DATE       <  DATE '2026-11-09'
+  AND a.DUE_DATE >= DATE '2026-11-02'
+  AND a.DUE_DATE <  DATE '2026-11-09'
   AND a.CURR_TERM_DEBT_AMOUNT_TL > 0
-  AND CONTRACT_CLOSE_DATE > a.STATEMENT_DATE
 GROUP BY TO_NUMBER(b.PRIMARY_OWNER_PARTY_ID);
 
--- G2) 30.10 haftasında model kime borç ödeme demiş, hangi dilimde
+-- 2) 30.10 haftasında model kime borç ödeme demiş, hangi dilimde
 CREATE TABLE BNS_BOG_MODEL AS
-SELECT h.PARTY_ID, k.DILIM, k.ISABET_ORANI AS PUAN
+SELECT h.PARTY_ID, k.DILIM
 FROM DM_CAD.OUT_MIM_CALL_REASON_MODEL h
 INNER JOIN BNS_CR_KALIB_ARALIK k
    ON k.MODEL_TYPE_ID = h.MODEL_TYPE_ID
@@ -25,11 +22,9 @@ INNER JOIN BNS_CR_KALIB_ARALIK k
 WHERE k.NEDEN = 'Borç ödeme işlemleri'
   AND TRUNC(h.DATA_DATE + 4, 'IW') - 3 = DATE '2026-10-30';
 
--- G3) Borç ödeme aramaları (tam zamanıyla)
+-- 3) Borç ödeme aramaları
 CREATE TABLE BNS_BOG_CAGRI AS
-SELECT PARTY_ID,
-       TRANSACTION_TIME               AS ARAMA_ZAMANI,
-       CALL_REASON_DETAIL_GROUP_VALUE AS ALT_NEDEN
+SELECT PARTY_ID, TRANSACTION_TIME AS ARAMA_ZAMANI
 FROM DM_CAD.MVA_MIM_CALL_RSN_TARGET_WEEKLY
 WHERE TRANSACTION_TIME >= DATE '2026-10-19'
   AND TRANSACTION_TIME <  DATE '2026-11-17'
@@ -37,14 +32,10 @@ WHERE TRANSACTION_TIME >= DATE '2026-10-19'
        OR CALL_REASON_DETAIL_GROUP_VALUE LIKE '%Borcu Odeme%'
        OR CALL_REASON_DETAIL_GROUP_VALUE LIKE '%Asgari Ödeme%');
 
--- G3-kontrol) Doğru alt nedenler mi geldi?
-SELECT ALT_NEDEN, COUNT(*) FROM BNS_BOG_CAGRI GROUP BY ALT_NEDEN ORDER BY 2 DESC;
 
-
--- A) ZAMANLAMA: arama, son ödeme tarihinden kaç gün önce/sonra?
+-- A) Aramalar son ödeme tarihinden kaç gün önce/sonra geliyor?
 SELECT TRUNC(c.ARAMA_ZAMANI) - TRUNC(e.SON_ODEME) AS GUN_FARKI,
-       COUNT(*)                   AS CAGRI,
-       COUNT(DISTINCT c.PARTY_ID) AS KISI
+       COUNT(*) AS CAGRI
 FROM BNS_BOG_EKSTRE e
 INNER JOIN BNS_BOG_CAGRI c
    ON c.PARTY_ID = e.PARTY_ID
@@ -53,11 +44,10 @@ INNER JOIN BNS_BOG_CAGRI c
 GROUP BY TRUNC(c.ARAMA_ZAMANI) - TRUNC(e.SON_ODEME)
 ORDER BY 1;
 
-
--- B) MODELİN DEĞERİ: push penceresinde (son ödeme −3 … +3) kim aradı, dilime göre
-SELECT m.DILIM,                                   -- boş = model borç ödeme dememiş
-       COUNT(*)                     AS KISI,
-       SUM(x.ARADI)                 AS ARAYAN,
+-- B) Model dilimine göre son ödeme ±3 günde arama oranı (boş dilim = model dememiş)
+SELECT m.DILIM,
+       COUNT(*)                      AS KISI,
+       SUM(x.ARADI)                  AS ARAYAN,
        ROUND(1000 * AVG(x.ARADI), 1) AS BINDE
 FROM (
   SELECT e.PARTY_ID,
@@ -72,190 +62,3 @@ FROM (
 LEFT JOIN BNS_BOG_MODEL m ON m.PARTY_ID = x.PARTY_ID
 GROUP BY m.DILIM
 ORDER BY m.DILIM DESC NULLS LAST;
-
-
-
-
-
-
-
-
-
-
-
-
-
-/* =====================================================================
-   BORÇ ÖDEME – ARAMA ÖNLEME PUSH AKIŞI
-   Yeniden koşarken önce: DROP TABLE <tablo_adi>;
-   ===================================================================== */
-
-
-/* =====================================================================
-   0) KALİBRASYON – ayda bir (tablolar varsa atla)
-   ===================================================================== */
-
--- 0a) Gerçek nedenler (arayan × hafta × neden)
-CREATE TABLE BNS_CR_GERCEK AS
-SELECT PARTY_ID, DATA_DATE_WEEKLY, 'Borç ödeme işlemleri' AS NEDEN FROM BNS_MAS2_ACTUAL_REASONS_ALL_03062026_26112026 WHERE BORC_ODEME_ISLEMLERI = 1
-UNION ALL
-SELECT PARTY_ID, DATA_DATE_WEEKLY, 'Kredi kartı iptal, iade ve itiraz işlemleri' FROM BNS_MAS2_ACTUAL_REASONS_ALL_03062026_26112026 WHERE KK_IPTAL_IADE_ITIRAZ = 1
-UNION ALL
-SELECT PARTY_ID, DATA_DATE_WEEKLY, 'Kart yetki talimatları' FROM BNS_MAS2_ACTUAL_REASONS_ALL_03062026_26112026 WHERE KART_YETKI_ISLEMLERI = 1
-UNION ALL
-SELECT PARTY_ID, DATA_DATE_WEEKLY, 'Ürün başvurusu' FROM BNS_MAS2_ACTUAL_REASONS_ALL_03062026_26112026 WHERE URUN_BASVURUSU = 1
-UNION ALL
-SELECT PARTY_ID, DATA_DATE_WEEKLY, 'Limit artırma işlemleri' FROM BNS_MAS2_ACTUAL_REASONS_ALL_03062026_26112026 WHERE LIMIT_ISLEMLERI = 1
-UNION ALL
-SELECT PARTY_ID, DATA_DATE_WEEKLY, 'Para transferleri ve ödeme işlemleri' FROM BNS_MAS2_ACTUAL_REASONS_ALL_03062026_26112026 WHERE PARA_TRANS_ODEME_ISLEMLERI = 1
-UNION ALL
-SELECT PARTY_ID, DATA_DATE_WEEKLY, 'Hesap özeti ve borç sorgulama işlemleri' FROM BNS_MAS2_ACTUAL_REASONS_ALL_03062026_26112026 WHERE HESAP_OZETI_BORC_SORGULAMA_ISLEMLERI = 1
-UNION ALL
-SELECT PARTY_ID, DATA_DATE_WEEKLY, 'Şifre işlemleri' FROM BNS_MAS2_ACTUAL_REASONS_ALL_03062026_26112026 WHERE SIFRE_ISLEMLERI = 1
-UNION ALL
-SELECT PARTY_ID, DATA_DATE_WEEKLY, 'Başvuru sonrası işlemler' FROM BNS_MAS2_ACTUAL_REASONS_ALL_03062026_26112026 WHERE BASVURU_SONRASI_ISLEMLER = 1
-UNION ALL
-SELECT PARTY_ID, DATA_DATE_WEEKLY, 'Kredi iptal, iade ve itiraz işlemleri' FROM BNS_MAS2_ACTUAL_REASONS_ALL_03062026_26112026 WHERE KREDI_IPTAL_IADE_ITIRAZ = 1;
-
--- 0b) Arayanların ham model çıktısı + dilim + isabet (öğrenme dönemi)
-CREATE TABLE BNS_CR_HAM AS
-SELECT h.PARTY_ID, h.DATA_DATE_WEEKLY, h.MODEL_TYPE_ID, h.MODEL_SCORE, h.NEDEN,
-       h.MAX_PROFILE_PROBABILITY,
-       NTILE(10) OVER (PARTITION BY h.MODEL_TYPE_ID, h.MODEL_SCORE
-                       ORDER BY h.MAX_PROFILE_PROBABILITY) AS DILIM,
-       CASE WHEN g.PARTY_ID IS NOT NULL THEN 1 ELSE 0 END AS ISABET
-FROM (
-  SELECT a.PARTY_ID,
-         TRUNC(a.DATA_DATE + 4, 'IW') - 3 AS DATA_DATE_WEEKLY,
-         a.MODEL_TYPE_ID, a.MODEL_SCORE, a.MAX_PROFILE_PROBABILITY,
-         x.CALL_REASON AS NEDEN
-  FROM DM_CAD.OUT_MIM_CALL_REASON_MODEL a
-  JOIN DM_CAD.OUT_MIM_CALL_RSN_X_MODEL_SCORE x
-    ON x.MODEL_TYPE_ID = a.MODEL_TYPE_ID
-   AND x.MODEL_SCORE   = a.MODEL_SCORE
-  WHERE TRUNC(a.DATA_DATE + 4, 'IW') - 3 BETWEEN DATE '2026-06-05' AND DATE '2026-08-28'
-    AND EXISTS (SELECT 1 FROM BNS_CR_GERCEK g2
-                WHERE g2.PARTY_ID = a.PARTY_ID
-                  AND g2.DATA_DATE_WEEKLY = TRUNC(a.DATA_DATE + 4, 'IW') - 3)
-) h
-LEFT JOIN BNS_CR_GERCEK g
-  ON g.PARTY_ID = h.PARTY_ID
- AND g.DATA_DATE_WEEKLY = h.DATA_DATE_WEEKLY
- AND g.NEDEN = h.NEDEN;
-
--- 0c) Kalibrasyon: model × cevap × dilim → geçmiş isabet oranı (= PUAN)
-CREATE TABLE BNS_CR_KALIB AS
-SELECT MODEL_TYPE_ID, MODEL_SCORE, NEDEN, DILIM,
-       MIN(MAX_PROFILE_PROBABILITY) AS OLASILIK_ALT,
-       MAX(MAX_PROFILE_PROBABILITY) AS OLASILIK_UST,
-       COUNT(*)                     AS SAYI,
-       ROUND(AVG(ISABET), 4)        AS ISABET_ORANI
-FROM BNS_CR_HAM
-GROUP BY MODEL_TYPE_ID, MODEL_SCORE, NEDEN, DILIM;
-
--- 0d) Yeni haftaya uygulamak için sabit olasılık aralıkları
-CREATE TABLE BNS_CR_KALIB_ARALIK AS
-SELECT MODEL_TYPE_ID, MODEL_SCORE, NEDEN, DILIM, ISABET_ORANI,
-       CASE WHEN DILIM = 1 THEN 0 ELSE OLASILIK_ALT END AS ALT_SINIR,
-       NVL(LEAD(OLASILIK_ALT) OVER (PARTITION BY MODEL_TYPE_ID, MODEL_SCORE
-                                    ORDER BY DILIM), 1.01) AS UST_SINIR
-FROM BNS_CR_KALIB;
-
-
-/* =====================================================================
-   HER CUMA (model koştuktan sonra)
-   ===================================================================== */
-
--- 1) Borç ödeme adayları: model bu müşteriye borç ödeme diyor (sırası önemsiz)
-CREATE TABLE BNS_BO_ADAY AS
-SELECT h.PARTY_ID, h.DATA_DATE, k.DILIM, k.ISABET_ORANI AS PUAN
-FROM DM_CAD.OUT_MIM_CALL_REASON_MODEL h
-INNER JOIN BNS_CR_KALIB_ARALIK k
-   ON k.MODEL_TYPE_ID = h.MODEL_TYPE_ID
-  AND k.MODEL_SCORE   = h.MODEL_SCORE
-  AND h.MAX_PROFILE_PROBABILITY >= k.ALT_SINIR
-  AND h.MAX_PROFILE_PROBABILITY <  k.UST_SINIR
-WHERE k.NEDEN = 'Borç ödeme işlemleri'
-  AND h.DATA_DATE = (SELECT MAX(DATA_DATE) FROM DM_CAD.OUT_MIM_CALL_REASON_MODEL);
-
--- 2) Adayların güncel kart ekstresi (ödenecek borcu olanlar)
-CREATE TABLE BNS_BO_EKSTRE AS
-SELECT PARTY_ID,
-       MIN(DUE_DATE)                 AS SON_ODEME,
-       SUM(CURR_TERM_DEBT_AMOUNT_TL) AS DONEM_BORCU_TL,
-       COUNT(*)                      AS KART_SAYISI
-FROM (
-  SELECT TO_NUMBER(b.PRIMARY_OWNER_PARTY_ID) AS PARTY_ID,
-         a.DUE_DATE, a.CURR_TERM_DEBT_AMOUNT_TL,
-         ROW_NUMBER() OVER (PARTITION BY a.CONTRACT_ID, a.CURRENCY_CODE
-                            ORDER BY a.STATEMENT_DATE DESC) AS RN
-  FROM EDW.CON_CC_STATEMENT a
-  INNER JOIN EDW.CON_CREDIT_CARD b ON a.CONTRACT_ID = b.CONTRACT_ID
-  WHERE a.STATEMENT_DATE >  (SELECT MAX(DATA_DATE) FROM BNS_BO_ADAY) - 40
-    AND a.STATEMENT_DATE <= (SELECT MAX(DATA_DATE) FROM BNS_BO_ADAY)
-    AND CONTRACT_CLOSE_DATE > a.STATEMENT_DATE
-    AND TO_NUMBER(b.PRIMARY_OWNER_PARTY_ID) IN (SELECT PARTY_ID FROM BNS_BO_ADAY)
-)
-WHERE RN = 1
-  AND CURR_TERM_DEBT_AMOUNT_TL > 0
-  AND DUE_DATE > (SELECT MAX(DATA_DATE) FROM BNS_BO_ADAY)
-GROUP BY PARTY_ID;
-
--- 3) Haftalık liste + kontrol grubu
---    İLK HAFTA: CREATE TABLE … AS ;  SONRAKİ HAFTALAR: INSERT INTO BNS_BO_LISTE  + aynı SELECT
---    ORA_HASH sabit: aynı müşteri her hafta aynı gruba düşer
-CREATE TABLE BNS_BO_LISTE AS
-SELECT a.DATA_DATE                AS LISTE_TARIHI,
-       a.PARTY_ID, a.DILIM, a.PUAN,
-       e.SON_ODEME, e.DONEM_BORCU_TL,
-       TRUNC(e.SON_ODEME) - 3     AS PUSH_TARIHI,
-       CASE WHEN MOD(ORA_HASH(a.PARTY_ID), 10) = 0 THEN 'KONTROL' ELSE 'PUSH' END AS GRUP
-FROM BNS_BO_ADAY a
-INNER JOIN BNS_BO_EKSTRE e ON e.PARTY_ID = a.PARTY_ID
-WHERE e.SON_ODEME >= a.DATA_DATE + 4
-  AND e.SON_ODEME <  a.DATA_DATE + 11;
-
--- 3-kontrol) Huni ve grup dağılımı
-SELECT DILIM, GRUP, COUNT(*) AS MUSTERI, ROUND(AVG(DONEM_BORCU_TL)) AS ORT_BORC
-FROM BNS_BO_LISTE
-WHERE LISTE_TARIHI = (SELECT MAX(LISTE_TARIHI) FROM BNS_BO_LISTE)
-GROUP BY DILIM, GRUP
-ORDER BY DILIM DESC, GRUP;
-
--- 4) CRM'e gidecek liste (sadece PUSH grubu)
-SELECT PARTY_ID, PUSH_TARIHI, SON_ODEME, DONEM_BORCU_TL
-FROM BNS_BO_LISTE
-WHERE LISTE_TARIHI = (SELECT MAX(LISTE_TARIHI) FROM BNS_BO_LISTE)
-  AND GRUP = 'PUSH'
-ORDER BY PUSH_TARIHI;
-
-
-/* =====================================================================
-   5) ÖLÇÜM – listedeki son ödeme tarihleri + 3 gün geçtikten sonra
-      Pencere: push tarihinin haftası → son ödeme + 3 günün haftası
-      (gerçekleşen tablo o dönemi kapsayacak şekilde yeniden üretilmeli)
-   ===================================================================== */
-SELECT DILIM, GRUP,
-       COUNT(*)                AS KISI,
-       SUM(BORC_ODEME_ARADI)   AS BORC_ODEME_ARAYAN,
-       ROUND(AVG(BORC_ODEME_ARADI), 4) AS BORC_ODEME_ORANI,
-       ROUND(AVG(HERHANGI_ARADI), 4)   AS HERHANGI_ARAMA_ORANI
-FROM (
-  SELECT l.PARTY_ID, l.DILIM, l.GRUP,
-         MAX(CASE WHEN r.BORC_ODEME_ISLEMLERI = 1 THEN 1 ELSE 0 END) AS BORC_ODEME_ARADI,
-         MAX(CASE WHEN r.PARTY_ID IS NOT NULL      THEN 1 ELSE 0 END) AS HERHANGI_ARADI
-  FROM BNS_BO_LISTE l
-  LEFT JOIN BNS_MAS2_ACTUAL_REASONS_ALL_03062026_26112026 r     -- <<< güncel gerçekleşen tablo
-    ON r.PARTY_ID = l.PARTY_ID
-   AND r.DATA_DATE_WEEKLY BETWEEN TRUNC(l.PUSH_TARIHI + 3, 'IW') - 3
-                              AND TRUNC(l.SON_ODEME + 3 + 3, 'IW') - 3
-  WHERE l.LISTE_TARIHI = DATE '2026-12-03'                        -- <<< ölçülecek liste
-  GROUP BY l.PARTY_ID, l.DILIM, l.GRUP
-)
-GROUP BY ROLLUP(DILIM), GRUP
-ORDER BY DILIM DESC NULLS FIRST, GRUP;
-
-
-
-
-
