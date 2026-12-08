@@ -1,31 +1,113 @@
-# KONTROL — YATIRIM 14B + 16E satır satır fark (repo 2026-12-08)
-import re, hashlib
-_L = {}
-_L['14B'] = '''
-194e e529 9b21 2546 01ab 5c7f 60f2 aca8 d941 3ad9 3039 8c63 41e0 5f28 3bb4 d425 0a11 3be1 9895 1f9b 7398 06fc 8e6d
-5af5 fb77 40c5 45b4 8f63 1046 75d4 1896 3a8e 1673 a810 5cde 813f f212 80c2 61f8 45b4 0db6 4702 6632 1eda 2757 8c33
-8674 118b 3de9 3cdf 6754 247b e478 f577 b29c ceeb 4e18 21a5 e15a 3067 ae45 a06f e24d 672f 7673 7aa2 a835 23b4 6ca7
-b011 e37f a066 a2ce 8919 ee22 d94a 8170 54e9 e536 7260 a9d2 807d f680 73a8 f680 7a53 5e61 b67f aec6 f47b ca3d d22f
-dda7 aed8 1294 e2ff 11ee 343d a095 44c5 4c13 ed7c 28ef 773a f996 8b8f 418a 84e2 6a1f 1747 f20f bdb8 6b55 2ab8 0243
-0da6 493c 608e 9262 12ea 5836 7288 5118 5552 4eba 72da 9433 da01 cbdb e3c2 e28c c865
-'''
-_L['16E'] = '''
-dfc4 550b 2515 d914 cd1b 4c34 4e3c 9fae 54da cbfd 1f6f 8a32 e87f c55d 5091 5488 abc2 a945 1550 19e0 3c92 54a5 3bc8
-c126 3bc8 b3d0 c61d 173b 580e 9aaa e4f3 f50e 7cfe e176 ad07 fd15 a4d0 1dc3 62d3 ba3d 5eea 55d3 ecfb 5e9a 5610 c119
-f667 d816 c5d3 f680 de9b
-'''
-_pat = re.compile(r"^# %% \[HÜCRE ([^\]]+)\]", re.M)
-_nbs = {}
-for _src in In:
-    _ms = list(_pat.finditer(_src))
-    for _i, _m in enumerate(_ms):
-        _e = _ms[_i + 1].start() if _i + 1 < len(_ms) else len(_src)
-        _nbs[_m.group(1).strip()] = [l.strip() for l in _src[_m.start():_e].splitlines() if l.strip()]
-_h = lambda l: hashlib.md5(l.encode()).hexdigest()[:4]
-for _k, _r in _L.items():
-    _ref, _nb = _r.split(), _nbs.get(_k, [])
-    _nbh = {_h(l) for l in _nb}
-    print(f"\nHÜCRE {_k}: notebook {len(_nb)} / repo {len(_ref)} satır")
-    for l in [l for l in _nb if _h(l) not in set(_ref)][:8]:
-        print(f"   + {l[:110]}")
-    print(f"   - eksik repo satır no: {[i + 1 for i, h in enumerate(_ref) if h not in _nbh][:25]}")
+DROP TABLE BNS_BOT_TARIH; DROP TABLE BNS_BOT_LISTE; DROP TABLE BNS_BOT_CAGRI; DROP TABLE BNS_BOT_TUM;
+
+/* ================= AKIŞ ================= */
+
+-- 0) Test haftaları
+CREATE TABLE BNS_BOT_TARIH AS
+SELECT TO_DATE('12112026 00:00:00','DDMMYYYY hh24:mi:ss') AS SKOR_TARIHI FROM DUAL
+UNION ALL
+SELECT TO_DATE('19112026 00:00:00','DDMMYYYY hh24:mi:ss') FROM DUAL
+UNION ALL
+SELECT TO_DATE('26112026 00:00:00','DDMMYYYY hh24:mi:ss') FROM DUAL;
+
+-- 1) Kitle (A): kart son ödemesi o hafta olanlar + arama ihtimali + borç sırası + alt kırılım
+CREATE TABLE BNS_BOT_LISTE AS
+SELECT k.SKOR_TARIHI,
+       k.PARTY_ID,
+       k.SON_ODEME,
+       CASE
+         WHEN k.FAIZ > 0                                    THEN 'KK_YAPILANDIRMA'
+         WHEN k.DONEM_BORCU_TL >= 5000
+          AND k.DONEM_BORCU_TL > 2 * NVL(k.ONCEKI_BORC, 0)  THEN 'KK_TAKSITLENDIRME'
+         ELSE                                                    'KK_ODEME'
+       END AS TAHMIN,
+       o.PROFILE_PROBABILITY_1 AS ARAMA_OLASILIGI,
+       CASE
+         WHEN r.CALL_REASON_1 = 'Borç ödeme işlemleri' THEN 1
+         WHEN r.CALL_REASON_2 = 'Borç ödeme işlemleri' THEN 2
+         WHEN r.CALL_REASON_3 = 'Borç ödeme işlemleri' THEN 3
+         ELSE 9
+       END AS BORC_SIRASI
+FROM (
+      SELECT t.SKOR_TARIHI,
+             TO_NUMBER(b.PRIMARY_OWNER_PARTY_ID) AS PARTY_ID,
+             MIN(x.DUE_DATE)                     AS SON_ODEME,
+             SUM(x.CURR_TERM_DEBT_AMOUNT_TL)     AS DONEM_BORCU_TL,
+             SUM(x.PREV_TERM_DEBT_AMOUNT)        AS ONCEKI_BORC,
+             SUM(x.INTEREST_DUE_AMOUNT)          AS FAIZ
+      FROM EDW.CON_CC_STATEMENT x
+      INNER JOIN EDW.CON_CREDIT_CARD b ON x.CONTRACT_ID = b.CONTRACT_ID
+      INNER JOIN BNS_BOT_TARIH t
+              ON x.DUE_DATE >= t.SKOR_TARIHI + 2
+             AND x.DUE_DATE <  t.SKOR_TARIHI + 9
+      WHERE x.STATEMENT_DATE >= (SELECT MIN(SKOR_TARIHI) - 40 FROM BNS_BOT_TARIH)
+        AND x.CURR_TERM_DEBT_AMOUNT_TL > 0
+      GROUP BY t.SKOR_TARIHI, TO_NUMBER(b.PRIMARY_OWNER_PARTY_ID)
+     ) k
+LEFT JOIN DM_CAD.OUT_MIM_CALL_ESTIMATION_MODEL o
+       ON o.PARTY_ID  = k.PARTY_ID
+      AND o.DATA_DATE = k.SKOR_TARIHI
+LEFT JOIN DM_CAD.OUT_MIM_CALL_REASON_ADJ_MODEL r
+       ON r.PARTY_ID  = k.PARTY_ID
+      AND r.DATA_DATE = k.SKOR_TARIHI;
+
+-- 2) A ∩ B: kitleden model haftasında KK borç ödeme için arayanlar
+CREATE TABLE BNS_BOT_CAGRI AS
+SELECT l.SKOR_TARIHI,
+       l.PARTY_ID,
+       MAX(CASE WHEN c.CALL_REASON_PRODUCT_GROUP_VAL = 'KK_ISLEMLERI' THEN 1 ELSE 0 END) AS KK_ARADI
+FROM BNS_BOT_LISTE l
+INNER JOIN DM_CAD.MVA_MIM_CALL_RSN_TARGET_WEEKLY c
+        ON c.PARTY_ID = l.PARTY_ID
+       AND c.TRANSACTION_TIME >= l.SKOR_TARIHI + 1
+       AND c.TRANSACTION_TIME <  l.SKOR_TARIHI + 8
+WHERE c.CALL_REASON_TRX_GRP_VAL = 'BORC_ODEME_ISLEMLERI'
+  AND c.TRANSACTION_TIME >= (SELECT MIN(SKOR_TARIHI) + 1 FROM BNS_BOT_TARIH)
+  AND c.TRANSACTION_TIME <  (SELECT MAX(SKOR_TARIHI) + 8 FROM BNS_BOT_TARIH)
+GROUP BY l.SKOR_TARIHI, l.PARTY_ID;
+
+-- 3) B: model haftasında KK borç ödeme için arayan HERKES (son ödeme ve modelden bağımsız)
+CREATE TABLE BNS_BOT_TUM AS
+SELECT t.SKOR_TARIHI,
+       COUNT(DISTINCT c.PARTY_ID) AS TUM_ARAYAN
+FROM BNS_BOT_TARIH t
+INNER JOIN DM_CAD.MVA_MIM_CALL_RSN_TARGET_WEEKLY c
+        ON c.TRANSACTION_TIME >= t.SKOR_TARIHI + 1
+       AND c.TRANSACTION_TIME <  t.SKOR_TARIHI + 8
+WHERE c.CALL_REASON_TRX_GRP_VAL       = 'BORC_ODEME_ISLEMLERI'
+  AND c.CALL_REASON_PRODUCT_GROUP_VAL = 'KK_ISLEMLERI'
+GROUP BY t.SKOR_TARIHI;
+
+
+/* ================= TABLO B (yeni kolonlarla) ================= */
+SELECT k.KURAL_NO,
+       k.KURAL_ADI,
+       NVL(l.TAHMIN, 'TOPLAM')                                     AS TAHMIN,
+       l.SKOR_TARIHI,
+       COUNT(*)                                                    AS KISI,
+       SUM(NVL(c.KK_ARADI, 0))                                     AS ARAYAN,
+       ROUND(100 * SUM(NVL(c.KK_ARADI, 0)) / COUNT(*), 1)          AS YUZDE_ARAYAN,
+       MAX(tp.SON_ODEME_ARAYAN)                                    AS SON_ODEME_ARAYAN,
+       MAX(tm.TUM_ARAYAN)                                          AS TUM_ARAYAN,
+       ROUND(100 * SUM(NVL(c.KK_ARADI, 0)) / MAX(tp.SON_ODEME_ARAYAN), 1) AS YAKALANAN_PAY,
+       ROUND(100 * SUM(NVL(c.KK_ARADI, 0)) / MAX(tm.TUM_ARAYAN), 1)       AS YAKALANAN_PAY_TUM
+FROM BNS_BOT_LISTE l
+CROSS JOIN (SELECT 1 AS KURAL_NO, '%80+ ve 1. sira'              AS KURAL_ADI FROM DUAL UNION ALL
+            SELECT 2,             '%80+ ve ilk 3'                             FROM DUAL UNION ALL
+            SELECT 3,             '%70+ ve 1. sira'                           FROM DUAL UNION ALL
+            SELECT 4,             '%80+ ilk 3 + %70-80 1. sira'               FROM DUAL) k
+INNER JOIN (SELECT SKOR_TARIHI, SUM(KK_ARADI) AS SON_ODEME_ARAYAN
+            FROM BNS_BOT_CAGRI GROUP BY SKOR_TARIHI) tp
+        ON tp.SKOR_TARIHI = l.SKOR_TARIHI
+INNER JOIN BNS_BOT_TUM tm
+        ON tm.SKOR_TARIHI = l.SKOR_TARIHI
+LEFT JOIN BNS_BOT_CAGRI c
+       ON c.SKOR_TARIHI = l.SKOR_TARIHI
+      AND c.PARTY_ID    = l.PARTY_ID
+WHERE (k.KURAL_NO = 1 AND l.ARAMA_OLASILIGI >= 0.8 AND l.BORC_SIRASI = 1)
+   OR (k.KURAL_NO = 2 AND l.ARAMA_OLASILIGI >= 0.8 AND l.BORC_SIRASI <= 3)
+   OR (k.KURAL_NO = 3 AND l.ARAMA_OLASILIGI >= 0.7 AND l.BORC_SIRASI = 1)
+   OR (k.KURAL_NO = 4 AND ((l.ARAMA_OLASILIGI >= 0.8 AND l.BORC_SIRASI <= 3)
+                        OR (l.ARAMA_OLASILIGI >= 0.7 AND l.BORC_SIRASI = 1)))
+GROUP BY k.KURAL_NO, k.KURAL_ADI, l.SKOR_TARIHI, ROLLUP(l.TAHMIN)
+ORDER BY k.KURAL_NO, 3, l.SKOR_TARIHI;
