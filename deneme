@@ -1,56 +1,109 @@
-# KONTROL — notebook hücreleri yerel dosyayla aynı mı + config eksik mi (kitle, 2026-12-08)
+# KONTROL — FARKLI çıkan kitle hücrelerinde satır satır fark (repo 2026-12-08)
 import re, hashlib
-REF = {'0': '943cd66d', '1': '487b3fd9', '2': 'a3df4eea', '3': '5dcae2cb', '4': 'e975cb80', '5': '91dfb09a',
-       '6': '38153b46', '7': 'cd11aca7', '7B': '3a7f8820', '8': '705fbe40', '8B': 'ff859455', '8C': 'dc0f34d0',
-       '8D': '5d4882e4', '9': '07f74078', '10': '3552221c', '11': '3bd3aec1', '12': '05dd1b6b', '13': 'a1fcb606',
-       '14': 'afb0f178', '14B': '3b860e6d', '14C': '28263f2c', '14F': '15b0daea', '15': '0d1be850', '16': 'f66832a2',
-       '16B': 'be665516', '16C': '9712ca91', '16E': '13463018', '16D': 'b3455677', '17': '195e1ce8', '17B': 'fd6785af',
-       '18': 'f67bb820', '18M': 'f1f3eaa2', '18E': '79750187', '19': '60cf26d6', '19B': 'ef0b0740', '19G': '347c1b42',
-       '19C': '70040334', '19D': 'df16e60f', '19H': 'a5e50c6b', '19I': '06df56da', '19E': 'd4fa8e17', '19F': '7227d165',
-       '20': '9b621ecc', '20B': 'd02a0abb', '20C': 'c5b8e775', '20D': 'a4e2ed0b', '20E': '762897d5', '20F': '2d39fd05',
-       '20G': 'bcaff9d0', '20I': '61113144', '21': '2d5f7f66', '22': 'c5b5f5d6', '23': '0eef231d', '24': 'a79b85fd',
-       '24B': '29aa503f', '25': '9749c1ea', '25B': '912ac735', '25C': 'a5d08829', '25D': 'a9a5d39f', '26': '6c381514',
-       '27': 'bba06bdd', '28': 'fe0c9b71', '28B': 'd25830d7', '29': '2d15024d', '30': '0e1a936e', '31': '6f3439e7',
-       '31B': 'f8ec3fbb', '32': '8d9b98af'}
-CFG = ['AGIR_ESIK', 'AKSAM_BASLANGIC', 'ARIFE_GUNLERI', 'ARIFE_SON_BASLANGIC', 'BILINMEYEN_KIDEMSIZ', 'CIFT_HS_OFF',
-       'CIFT_HS_OFF_ESNEK', 'COZUM_CEKIRDEK', 'COZUM_SURE_SN', 'DAY_TR', 'FAIR_AKSAM_HAFTA', 'FAIR_HS', 'FAIR_MESAI',
-       'FIZIBILITE_MODU', 'GECE_BASLANGIC', 'GECE_BUFFER', 'GECE_COVERAGE_SERT', 'GECE_GECMIS', 'GECE_HAFTA_CMT_ONCELIK',
-       'GECE_HAFTA_KESINTISIZ', 'GECE_HAFTA_OFF_T_ENGEL', 'GECE_LOKASYON_KOL', 'GECE_ROTASYON', 'GECE_ROTASYON_SERT',
-       'GECE_TAKIM_TOL', 'GECE_TEK_TIP_SERT', 'GECE_UST_SERT', 'GEC_BASLANGIC', 'HAFTA_OFF_SERT', 'HS_COVERAGE_SERT',
-       'HS_GECE_BUFFER', 'HS_GECE_UST_SERT', 'HS_TEK_GUN', 'HS_TOL', 'INGILIZCE', 'KAP_KAYBI', 'KIDEM_TABAN_AY',
-       'MAX_AKSAM_HAFTA', 'MAX_HAFTA_OFF', 'MAX_MESAI', 'MAX_TAKIM_GUN_OFF', 'MESAI_HS_CIFT_CALIS', 'MESAI_TOL',
-       'MIN_KIDEM_AY', 'MIN_KOVA', 'OFF_T_ONCELIK', 'ONCEKI_GOSTER', 'PKL_PATH', 'QUEUE', 'RAPOR_ETKISI',
-       'RESMI_TATILLER', 'RR_CAGRI_SAAT', 'SERBEST_COVERAGE', 'SINIR_TIP_KILIT', 'TAKIM_AKSAM_TAVAN', 'TAKIM_ANAHTAR',
-       'TAKIM_KOD_ADAYLARI', 'TESHIS_ELEME', 'TESHIS_ELEME_SN', 'TESHIS_MODU', 'TIP_ACIK_SERBEST', 'TIP_FAZLA_BUFFER',
-       'TIP_FAZLA_ORANSAL', 'TIP_MIN_KAPASITE_ORANI', 'TIP_MIN_TAKIM', 'TIP_MIN_TAKIM_ESIK', 'W_ADALET_AKSAM',
-       'W_ADALET_HS', 'W_ADALET_HS2', 'W_ARDISIK_OFF', 'W_CIFT_OFF_MUAF', 'W_COVERAGE', 'W_COVERAGE2', 'W_EKSIK_HI',
-       'W_EKSIK_HS', 'W_EKSIK_SURPLUS', 'W_GECE_BAND', 'W_GECMIS', 'W_HACIM_OFF', 'W_HAFTA_OFF', 'W_HAFTA_YIGILMA',
-       'W_HI_OFF', 'W_HS_BAND', 'W_MESAI_HS', 'W_OFF_T', 'W_OFF_T_MAX', 'W_OFF_T_MIN', 'W_SINIR_MOD', 'W_TAKIM',
-       'W_TAKIM_GUN_OFF', 'W_TIP_ACIK2', 'W_YOGUN_GUN_OFF', 'YILLIK_MESAI', 'YOGUN_AY_GUNLERI', 'YOGUN_HAFTA_GUNLERI']
+_L = {}
+_L['3'] = '''
+04e0 ce05 0fb6 0d6d 9df3 8780 aa7a 4164 42e7 cde3 4bb6 6f89 8485 a435 8508 c6c6 1377 f1e7 0b12 1104 c2a6 7fba 0e63
+7883 6426 af85 2dd5 9ad0 2d89 f680 c869 0047 c080 c7f7 6d8b fda5 7b2e 1612 a3ea aa6a 56c4 d528 b31a f982 45ef f680
+da2c 2a1e 7fe3 694e c113 47d8 8e19 0a41 148c 7ea7 18a9 98de 62da 91e2 bb1a da5d 71c2 1950 9efd f680 79bf 2ec5 ecb0
+5dcd 47e3 66c9 d54b 8666 c79d 9372 78d6 8545 d19f d1a3 2795 f81f d138 7bd4 6a28 d9b0 856a 31c1 2ab9 6172 fd85 586b
+3699 512a 222e f680 512a 0547 66ca bb06 3e3f 25ed ce98 c89f bd43 47f9 0424 9e29 236f 5b66 ab48 a729 63a8 4891 c57e
+3caf f680 207e ba21 533c 018a bcad 54b1 c8ec 170a 205a cc43 d138 10d8 f7dc 967f f0a8 4505 da8b d5a5 f680 f541 258a
+3d24 7a20 dd08 8dba c3ef e330 c4f5 a82b 69e0 90ef 31c1 a7d4 191a d13a 56f6 b70a ea03 3754 8a5c 923a e98e ff03 f680
+a351 5850 8d33 c48c 8410 9344 1f2d eba2 5f4a 1cef 7932 9591 d2c1 36ed 218c e587 edc7 393e 7d1a f4ce 8610 f01f f680
+29cf 97c9 513c a5c7 5d27 d2d8 2e15 f92a c4bd 3077 f146 c6ff 680d 188a d029 395b 69e0 e9b8 1d8a 6ddd eafd a65b 0fd5
+b925 c8df b829 6717 c51f 796e a23d 4c19 c67b 9341 e7c2 9539 d378 cb0e 537c f680 2469
+'''
+_L['11'] = '''
+a2fe 969f 0e64 493c 8f63 1c4f 1046 7a55 806c 0e97 f692 e034 a1bb
+'''
+_L['13'] = '''
+cfc2 0da6 356c fc1d 6baf 1a42 d29b 6376 aaf1 243f 737e 6db7 0e64 c872 8f63 1046 44c5 7aa2 ed7c abec 9b49 4cdc e034
+a743
+'''
+_L['14C'] = '''
+7234 c40d a2e9 01ab 85e3 240d 32ba f37c 01ab 5a81 8796 f176 c84c defe 79df 01ab 06da b41a 01ab 60af e11b c250 4e85
+c2dc ce67 73c6 38ad 79bf 066d 8b5e 3515 0355 2e4e 4ed5 67fb 0f95 f680 bfae ae80 0a7b c1f7 035c b71b 5eed ad36 44cc
+b9a7 11d8 1631 46b6 2b78 f6cd 12d7 6bbe de6d dbe7 e78e 8e9a d569 8f17 db8a 32ba 09e3 243f 9052 c3a5 cebc 7f2d 60e3
+dbe7 231f 7aa2 23a2 a3f9 a234 98ac 9687 3fc5 18cb e28c 9dfa 1d59 f655 8461 14f1 04d9 f9c5 1323 9e84 da46 f980 8abe
+c21c dc61 bd76 224e d8e3 7aa2 a4aa 493c 46da 0c81 cf58 78e5 f219 68e5 925e 7ca2 5cd9 1181 08af e923 2d1f 1c09 b927
+3225 3368 2c76 9840 0d25 13bb 2e5a ce05 98ac 9687 8ec7 224e 91f4 c5c0 d8e3 9e16 ff0a 7aa2 5383 5110 626b b635 af65
+f7d8 cb24 d918 f40d a533 4e06 a0a5 8764 acad 6d2b 1bc4 4b5d 5e30 8bf4 d05a 8bf4 cdca 6f53 20b8 43f7 8adb d86a e508
+9dff 7200 5597 6a0a e3ee 3b0c f78d 630d cee0 395a b997 6da4 2b1e c03f 9418 70bd b918 f921 7f12 6463 f93a 860f ea97
+8589 531e f320 dde5 74ce 90b6 cb84 719f 5a9a e764 1853 2c4f 9d4d 7cbb f620 052b 98ac 8ec7 9dfa dbe7 5659 989a 3b85
+351f 0452 4f79 e2a5 390a c002 8783 82fc 9cb6 eaf2 7682 c46f f77d f680 b277 3d6b d1b5 8bf4
+'''
+_L['16'] = '''
+28e6 269f a682 a8f5 c4d4 e37d 8ae2 97f3 a264 f542 4ddf f845 243f a9f0 c884 4d03 c695 e4f3 8f63 b3a6 1046 7a55 1896
+1747 53be bfb1 ee2f
+'''
+_L['21'] = '''
+a217 6b51 473c 7b8c 7a49 1e07 154c e4e0 2b01 3443 f680 6e24 891f 57fd 788f 1561 ec16 fbd7 33ff 4891 dc2f 5d8f 20b0
+aeef 9130 e0b9 dd09 01ab b7ab 01d7 2e13 11bd 54b3 cda9 13a9 9603 c6d6 b25c ce85 6fda 7627 39f9 50ac d930 8b5a 2478
+6e18 8040 5bd4 1c63 109e 0a5d 49bf d29d c8e9 dfa3 3c6b 663b 1bbf fc4a 920c e16f 8d02 d29f 0a70 2d38 406a f680 83b6
+21ca 8105 0e9d 5ed1 09f4 303d 7fb2 181e d279 6a09 c969 1068 a77d f8a8 1ac5 a0f0 8c56 436c 6fa2 14d4 ceac 768b d950
+51ab c56f e1de fe78 463d a546 f2c0 53f0 6daf ece0 89ed ec71 f9b0 8919 6d8e 059d 32ee 5889 edd0 ae7d 7903 a4cc 0c92
+f680 0e9b f1a4 088e 5f91 f680 7b0d c3fe 0cc4 2c0d 494b 2683 c795 51ca da91 493c 8594 7aa2 9c22 f004 2015 8bb0 daec
+4202 777c aeef b8db 8c7e 6a34 678b 0503 68b9 f680 96bc 22ae b149 2a5b 1506 02d6 3ba1 ed7c 28ef e3d8 6433 9a6d 085c
+4e1e cc37 5bc4 3181 4f2f 72de 67c3 72de df08 72de 6270 591e d9f8 29a8 6e36 e9ce 2fc9 9a91 12e4 2b21 dcb6 ec6c 3e04
+c768 cb2c 672f 3ba1 cdf8 7132 6e48 1f93 7aa2 cd36 8341 493c 44c5 7aa2 4c78 0e1e 835a ebd3 f680 b03d d42d 407c 3501
+e802 aa5a 5ae4 4dbc 5bb9 c93c f680 690c 624a 9a21 4a9a b824 bdc4 dd7c 3ba1 6270 01a1 d9f8 cac6 cbe7 e9ce e696 9a91
+12e4 2b21 dcb6 ec6c 597f c768 7b24 3b15 3ba1 1046 bb61 7aa2 cdf8 1748 6e48 1f93 7aa2 83ad eb7a 493c 44c5 7aa2 15a9
+6bd8 a06c f680 b03d dd80 8f2d f20b 34e0 e4e7 b36a f179 d7d4 df3d f680 f70e 9cf4 b063 c563 6c5b 1a2c ee32 d559 f2eb
+f680 7c8a 0da5 3a58 01bf 4c86 9970 7a5d a3d7 da33 1b0e 554a 7623 2aff 2d61 82da f45a 421f d5cc 0799 3868 6cec d559
+f2e3 5319 3155 ecf5 f680 f4c3 113e b581 1994 f079 1053 0ba4 d801 1c99 f8e7 aa3a 81d6 9ffa 9769 661f 02d1 0323 a4dd
+806e c649 8f37 5425 adfc 396d a770 456c a1a7 9281 d4c7 ee82 a50a d1d7 ed29 7ff8 8803 672f 6fa9 493c a6e9 c522 df69
+df53 8619 d73c a5ab eec7 f925 3345 c269 03ac da82 ea36 6f7d 7ae8 4335 aa67 7a5a 8f63 1046 a6e9 a985 4521
+'''
+_L['31'] = '''
+fcfd 1f83 4df3 51c8 bde7 d0a3 45a2 3db3 01ab 5cdb e359 6235 2a58 f445 1b42 01ab 9f31 b9b6 71fd b585 7de2 fb05 eed8
+deb0 021e 0002 4919 2906 c784 0748 8aae 5c41 e8ff 2efc ffff 8597 17b3 41d7 d2ca 61dd f680 c5fa cd86 2b84 d86c ec2a
+c19d 9415 7728 69a6 7d99 38ca d7ef 4eeb 8597 d90f 3f12 5f24 9c9e 13cf 430a 148d 45ab 944c 17e7 5867 f06e 7151 3c92
+4c80 3bc8 6c21 3bc8 2f17 e780 0685 693a c7c5 9f71 3f10 7118 f943 7926 317e 41b4 8bb6 108c 5500 f404 5b00 00b9 0420
+2183 50fb 4018 7b21 259a e6d1 68a1 376a 47c3 0e50 562e 79c6 fc1a e44c 7fd2 4de4 cc13 4b7c fd08 e320 dbc3 2689 c234
+889d 92af ad48 91a4 2f6d 03db ffa7 2a7c 5500 6f15 cf40 1f32 ad48 898f 2f6d 2312 ffa7 fc86 9373 f39d 5fa4 c3a7 b17a
+f26b 2b92 74e1 9b45 c459 c71c 0082 7208 4c79 9db3 2b8f b4a3 fc46 899e eae8 2e60 c030 b667 a874 e052 6720 cd9f 07c3
+5682 79d5 ee84 2566 fa83 667a 75ab ff64 5da3 31b4 5681 9975 6395 c59a 3ed7 7365 9a7a 5da3 5da3 aeb8 79c9 b2b1 1906
+cbb1 1570 cc46 91f3 0a27 bf58 6cbe cdef fe70 29e8 fe70 70ec de7c 9bbc 75a6 e66e 5c00 21f5 81a0 90e5 a88d c578 444a
+e520 014e db66 643a 4940 f033 f67b a5c0 5da6 0ce1 6e8e dd78 f7c3 3f6f 41b7 b405 fe70
+'''
+_L['31B'] = '''
+9038 dce7 37a5 01ab 822d 6c76 3c4c 6e7f 01df 1d6e 3107 01ab 88d8 d910 ed08 542e b108 01ab 3fcf c378 9002 01ab 7395
+ed27 998f 2ab9 74b8 b4a8 a611 9a4d 9e2e e1aa 69c1 2c15 7d9d 7d4c e378 8fa9 ecb0 80a0 606b 7b43 66cc 3815 109f 81c8
+9657 348b 925e 522f 263b a0ad c629 14df f23c 3514 8385 6bfc fe24 3ef6 91a4 cb1a 4c07 7cdf d492 73ce d7ef cb75 a5bb
+d7f7 fd9e ca4d ab1f 1d08 a620 65e3 0183 7aa2 4302 4a0f 7acf 46e6 7b98 bf8a 7aa2 d90e 13ff 7aa2 88b7 a714 afa4 c0ca
+b8d0 5fca 0337 d37d 1960 fd9e e961 ef40 9a3e 0923 8c3d 0f68 6988 34e5 326b 1d37 a858 ea1d e142 7c41 386a 1ac4 f2be
+4ed1 bb5f e9fd 06bd 090f 33e2 e6e7 277c fe8e 7e37 f39a 815b 9e91 1419 284d 1a14 e992 7534 2102 e1c8 e69f d1f7 7dfc
+7499 7618 7d00 35eb a8e8 f761 8273 7100 fc1a fa14 44fe f849 10b0 7772 514e e774 afe9 165d 32f7 37bd 5d62 0dc3 addb
+daf3 6232 0640 df35 d66d 91f9 be1e 1451 7818 56e0 2608 b10f 3810 1d5a 630c 6d0c 6e97 7007 89dd 4bbe 5dbd b6b9 b9b8
+a26b a01b dcdc 1b42 7ac9 8776 1e9c cbb2 e5fb cf32 e5fb 76de 3cdb fc1a 1d3e 80c6 6d8c bb3a fbf9 d370 5dc1 acdd 3409
+50d5 2cca 8835 573c 8b02 bfde ea9e cdd8 f2d9 e100 cb5b cb3d ebbe 6652 8ca9 e984 9f11 6192 88da dac0 5676 b257 2656
+868b 3097 ed27 cb2b 9ae3 ef80 31aa 9097 0612 e8b8 a1c7 9898 5f9f 8486 89a5 af40 226c bd12 8648 dc6d 284b 5a8a 6284
+c98c c02d ee0e 8773 d88c e1bf cc43 9388 1832 c340 4472 bc18 670f edd0 d19b 8fab b36e 0ca4 51f4 3a7d 4490 ed70 b11b
+5e44 f378 6c1a aebf b83d 87f5 188f 9093 6962 0561 f879 da0f b2a3 09d4 9056 7aa2 a0e9 4089 bd79 b034 daff 664e 6c98
+9673 a245 53ef 7272 9bf1 b5ef e7c4 4a38 6ebb 2f5e 49f7 2973 d3be a9a4 d3be ea64 595f f680 4ad3 2747 2cd1 7d43 ad67
+7fa1 c50c 5115 1edd b75a f67b aab4 79d6 a23c 01d9 f680 d9d7 d5cb 73b7 b1e8 eef5 b23b 3f5b ff54 c72b fdb8 31fa bfad
+36a3 70d0 9f04 cc56 688b d3be
+'''
 
 _pat = re.compile(r"^# %% \[HÜCRE ([^\]]+)\]", re.M)
-_nb = {}                                     # hücre → son koşulan sürümün parmak izi
+_nbs = {}                                    # hücre → son koşulan sürümün satırları
 for _src in In:
     _ms = list(_pat.finditer(_src))
     for _i, _m in enumerate(_ms):
         _e = _ms[_i + 1].start() if _i + 1 < len(_ms) else len(_src)
-        _t = "\n".join(l.rstrip() for l in _src[_m.start():_e].splitlines() if l.strip())
-        _nb[_m.group(1).strip()] = hashlib.md5(_t.encode()).hexdigest()[:8]
-
-_ayni  = [k for k in REF if _nb.get(k) == REF[k]]
-_fark  = [k for k in REF if k in _nb and _nb[k] != REF[k]]
-_yok   = [k for k in REF if k not in _nb]
-_fazla = [k for k in _nb if k not in REF]
-print(f"AYNI ({len(_ayni)}): {_ayni}")
-print(f"FARKLI ({len(_fark)}): {_fark}")
-print(f"bu oturumda KOŞULMAMIŞ / başlığı yok ({len(_yok)}): {_yok}")
-if _fazla:
-    print(f"notebook'ta olup dosyada OLMAYAN hücre: {_fazla}")
-
-print(f"\nCONFIG eksik: {[c for c in CFG if c not in globals()] or 'yok ✓'}")
-for _c in ['GECE_BUFFER', 'GECE_UST_SERT', 'HS_GECE_UST_SERT', 'HS_GECE_BUFFER', 'GECE_HAFTA_KESINTISIZ',
-           'GECE_HAFTA_OFF_T_ENGEL', 'GECE_HAFTA_CMT_ONCELIK', 'HS_TEK_GUN', 'MAX_MESAI', 'MIN_KOVA']:
-    print(f"   {_c:<24} = {globals().get(_c, '—YOK—')}")
-print(f"   GECE_ROTASYON            = {len(globals().get('GECE_ROTASYON', []))} aralık")
-for _f in ['_h20i_zorunlu_gunler', 'h20i_gece_engel', 'gece_kisi_hafta', '_kt_hs_gece_ust', '_kt_h20i_cmt']:
-    print(f"   {_f:<24} {'var ✓' if _f in globals() else '—YOK—'}")
+        _nbs[_m.group(1).strip()] = [l.strip() for l in _src[_m.start():_e].splitlines() if l.strip()]
+_h = lambda l: hashlib.md5(l.encode()).hexdigest()[:4]
+for _k, _r in _L.items():
+    _ref = _r.split()
+    _nb = _nbs.get(_k, [])
+    _nbh = [_h(l) for l in _nb]
+    _fazla = [l for l in _nb if _h(l) not in set(_ref)]        # notebook'ta var, repo'da yok
+    _eksik = [i + 1 for i, h in enumerate(_ref) if h not in set(_nbh)]   # repo satır no, notebook'ta yok
+    print(f"\n=== HÜCRE {_k}: notebook {len(_nb)} satır / repo {len(_ref)} satır | "
+          f"notebook'ta FAZLA {len(_fazla)} | repo'dan EKSİK {len(_eksik)}")
+    for l in _fazla[:8]:
+        print(f"   + {l[:110]}")
+    if len(_fazla) > 8:
+        print(f"   + … {len(_fazla) - 8} satır daha")
+    if _eksik:
+        print(f"   - eksik repo satır no: {_eksik[:25]}" + (" …" if len(_eksik) > 25 else ""))
