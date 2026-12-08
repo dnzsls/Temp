@@ -1,30 +1,56 @@
--- TABLO 7) ARAMA İHTİMALİ ARALIĞI × NEDEN ADJ'DE BORÇ ÖDEME SIRASI
-SELECT ARALIK, BORC_SIRASI,
-       COUNT(*)                                AS KISI,
-       SUM(ARADI)                              AS ARAYAN,
-       ROUND(100 * SUM(ARADI) / COUNT(*), 1)   AS YUZDE_ARAYAN
-FROM (
-  SELECT CASE
-           WHEN l.ARAMA_OLASILIGI >= 0.9 THEN '1) %90+'
-           WHEN l.ARAMA_OLASILIGI >= 0.8 THEN '2) %80-90'
-           WHEN l.ARAMA_OLASILIGI >= 0.7 THEN '3) %70-80'
-           WHEN l.ARAMA_OLASILIGI >= 0.6 THEN '4) %60-70'
-           ELSE                               '5) %60 alti'
-         END AS ARALIK,
-         CASE
-           WHEN r.CALL_REASON_1 = 'Borç ödeme işlemleri' THEN '1. sira'
-           WHEN r.CALL_REASON_2 = 'Borç ödeme işlemleri' THEN '2. sira'
-           WHEN r.CALL_REASON_3 = 'Borç ödeme işlemleri' THEN '3. sira'
-           ELSE                                               '4. yok'
-         END AS BORC_SIRASI,
-         NVL(c.KK_ARADI, 0) AS ARADI
-  FROM BNS_BOT_LISTE l
-  CROSS JOIN BNS_BOT_TARIH t
-  LEFT JOIN DM_CAD.OUT_MIM_CALL_REASON_ADJ_MODEL r
-         ON r.PARTY_ID = l.PARTY_ID
-        AND r.DATA_DATE = t.SKOR_TARIHI
-  LEFT JOIN BNS_BOT_CAGRI c ON c.PARTY_ID = l.PARTY_ID
-  WHERE l.ARAMA_OLASILIGI IS NOT NULL
-)
-GROUP BY ARALIK, BORC_SIRASI
-ORDER BY ARALIK, BORC_SIRASI;
+# KONTROL — notebook hücreleri yerel dosyayla aynı mı + config eksik mi (kitle, 2026-12-08)
+import re, hashlib
+REF = {'0': '943cd66d', '1': '487b3fd9', '2': 'a3df4eea', '3': '5dcae2cb', '4': 'e975cb80', '5': '91dfb09a',
+       '6': '38153b46', '7': 'cd11aca7', '7B': '3a7f8820', '8': '705fbe40', '8B': 'ff859455', '8C': 'dc0f34d0',
+       '8D': '5d4882e4', '9': '07f74078', '10': '3552221c', '11': '3bd3aec1', '12': '05dd1b6b', '13': 'a1fcb606',
+       '14': 'afb0f178', '14B': '3b860e6d', '14C': '28263f2c', '14F': '15b0daea', '15': '0d1be850', '16': 'f66832a2',
+       '16B': 'be665516', '16C': '9712ca91', '16E': '13463018', '16D': 'b3455677', '17': '195e1ce8', '17B': 'fd6785af',
+       '18': 'f67bb820', '18M': 'f1f3eaa2', '18E': '79750187', '19': '60cf26d6', '19B': 'ef0b0740', '19G': '347c1b42',
+       '19C': '70040334', '19D': 'df16e60f', '19H': 'a5e50c6b', '19I': '06df56da', '19E': 'd4fa8e17', '19F': '7227d165',
+       '20': '9b621ecc', '20B': 'd02a0abb', '20C': 'c5b8e775', '20D': 'a4e2ed0b', '20E': '762897d5', '20F': '2d39fd05',
+       '20G': 'bcaff9d0', '20I': '61113144', '21': '2d5f7f66', '22': 'c5b5f5d6', '23': '0eef231d', '24': 'a79b85fd',
+       '24B': '29aa503f', '25': '9749c1ea', '25B': '912ac735', '25C': 'a5d08829', '25D': 'a9a5d39f', '26': '6c381514',
+       '27': 'bba06bdd', '28': 'fe0c9b71', '28B': 'd25830d7', '29': '2d15024d', '30': '0e1a936e', '31': '6f3439e7',
+       '31B': 'f8ec3fbb', '32': '8d9b98af'}
+CFG = ['AGIR_ESIK', 'AKSAM_BASLANGIC', 'ARIFE_GUNLERI', 'ARIFE_SON_BASLANGIC', 'BILINMEYEN_KIDEMSIZ', 'CIFT_HS_OFF',
+       'CIFT_HS_OFF_ESNEK', 'COZUM_CEKIRDEK', 'COZUM_SURE_SN', 'DAY_TR', 'FAIR_AKSAM_HAFTA', 'FAIR_HS', 'FAIR_MESAI',
+       'FIZIBILITE_MODU', 'GECE_BASLANGIC', 'GECE_BUFFER', 'GECE_COVERAGE_SERT', 'GECE_GECMIS', 'GECE_HAFTA_CMT_ONCELIK',
+       'GECE_HAFTA_KESINTISIZ', 'GECE_HAFTA_OFF_T_ENGEL', 'GECE_LOKASYON_KOL', 'GECE_ROTASYON', 'GECE_ROTASYON_SERT',
+       'GECE_TAKIM_TOL', 'GECE_TEK_TIP_SERT', 'GECE_UST_SERT', 'GEC_BASLANGIC', 'HAFTA_OFF_SERT', 'HS_COVERAGE_SERT',
+       'HS_GECE_BUFFER', 'HS_GECE_UST_SERT', 'HS_TEK_GUN', 'HS_TOL', 'INGILIZCE', 'KAP_KAYBI', 'KIDEM_TABAN_AY',
+       'MAX_AKSAM_HAFTA', 'MAX_HAFTA_OFF', 'MAX_MESAI', 'MAX_TAKIM_GUN_OFF', 'MESAI_HS_CIFT_CALIS', 'MESAI_TOL',
+       'MIN_KIDEM_AY', 'MIN_KOVA', 'OFF_T_ONCELIK', 'ONCEKI_GOSTER', 'PKL_PATH', 'QUEUE', 'RAPOR_ETKISI',
+       'RESMI_TATILLER', 'RR_CAGRI_SAAT', 'SERBEST_COVERAGE', 'SINIR_TIP_KILIT', 'TAKIM_AKSAM_TAVAN', 'TAKIM_ANAHTAR',
+       'TAKIM_KOD_ADAYLARI', 'TESHIS_ELEME', 'TESHIS_ELEME_SN', 'TESHIS_MODU', 'TIP_ACIK_SERBEST', 'TIP_FAZLA_BUFFER',
+       'TIP_FAZLA_ORANSAL', 'TIP_MIN_KAPASITE_ORANI', 'TIP_MIN_TAKIM', 'TIP_MIN_TAKIM_ESIK', 'W_ADALET_AKSAM',
+       'W_ADALET_HS', 'W_ADALET_HS2', 'W_ARDISIK_OFF', 'W_CIFT_OFF_MUAF', 'W_COVERAGE', 'W_COVERAGE2', 'W_EKSIK_HI',
+       'W_EKSIK_HS', 'W_EKSIK_SURPLUS', 'W_GECE_BAND', 'W_GECMIS', 'W_HACIM_OFF', 'W_HAFTA_OFF', 'W_HAFTA_YIGILMA',
+       'W_HI_OFF', 'W_HS_BAND', 'W_MESAI_HS', 'W_OFF_T', 'W_OFF_T_MAX', 'W_OFF_T_MIN', 'W_SINIR_MOD', 'W_TAKIM',
+       'W_TAKIM_GUN_OFF', 'W_TIP_ACIK2', 'W_YOGUN_GUN_OFF', 'YILLIK_MESAI', 'YOGUN_AY_GUNLERI', 'YOGUN_HAFTA_GUNLERI']
+
+_pat = re.compile(r"^# %% \[HÜCRE ([^\]]+)\]", re.M)
+_nb = {}                                     # hücre → son koşulan sürümün parmak izi
+for _src in In:
+    _ms = list(_pat.finditer(_src))
+    for _i, _m in enumerate(_ms):
+        _e = _ms[_i + 1].start() if _i + 1 < len(_ms) else len(_src)
+        _t = "\n".join(l.rstrip() for l in _src[_m.start():_e].splitlines() if l.strip())
+        _nb[_m.group(1).strip()] = hashlib.md5(_t.encode()).hexdigest()[:8]
+
+_ayni  = [k for k in REF if _nb.get(k) == REF[k]]
+_fark  = [k for k in REF if k in _nb and _nb[k] != REF[k]]
+_yok   = [k for k in REF if k not in _nb]
+_fazla = [k for k in _nb if k not in REF]
+print(f"AYNI ({len(_ayni)}): {_ayni}")
+print(f"FARKLI ({len(_fark)}): {_fark}")
+print(f"bu oturumda KOŞULMAMIŞ / başlığı yok ({len(_yok)}): {_yok}")
+if _fazla:
+    print(f"notebook'ta olup dosyada OLMAYAN hücre: {_fazla}")
+
+print(f"\nCONFIG eksik: {[c for c in CFG if c not in globals()] or 'yok ✓'}")
+for _c in ['GECE_BUFFER', 'GECE_UST_SERT', 'HS_GECE_UST_SERT', 'HS_GECE_BUFFER', 'GECE_HAFTA_KESINTISIZ',
+           'GECE_HAFTA_OFF_T_ENGEL', 'GECE_HAFTA_CMT_ONCELIK', 'HS_TEK_GUN', 'MAX_MESAI', 'MIN_KOVA']:
+    print(f"   {_c:<24} = {globals().get(_c, '—YOK—')}")
+print(f"   GECE_ROTASYON            = {len(globals().get('GECE_ROTASYON', []))} aralık")
+for _f in ['_h20i_zorunlu_gunler', 'h20i_gece_engel', 'gece_kisi_hafta', '_kt_hs_gece_ust', '_kt_h20i_cmt']:
+    print(f"   {_f:<24} {'var ✓' if _f in globals() else '—YOK—'}")
