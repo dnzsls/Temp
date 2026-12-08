@@ -1,12 +1,19 @@
-# KONTROL — KURUMSAL 19B satır satır fark (repo 2026-12-08)
+# KONTROL — YATIRIM 14B + 16E satır satır fark (repo 2026-12-08)
 import re, hashlib
-_L = {'19B': '''
-0bc6 1276 019c b676 01ab fdd2 5b2c 40f8 e38e 592c 0370 01ab ead1 c673 a341 2788 2f70 01ab 5845 49c5 f642 60da 0175
-8dd7 2721 af7f 5633 dd1e 68b3 64d7 a932 1d7e a139 c768 afdf ef72 636c a902 1d0b e193 4747 9541 75c3 8237 e078 55d5
-6971 29a4 fa06 1f4f 46de 2a62 7831 258d d986 7831 8dc8 b790 1fa9 43ad 7830 db4a 6378 6a42 87c0 921b 9a82 3e55 25a0
-8511 4a25 3cbf 1804 7975 1e26 555c 58f0 14a8 f680 2c23 de26 9788 7aa2 0fc0 d122 c805 8852 8e97 486f 83a1 ac1b cdb1
-f680 a648 2134 d512 efee 61cb 6e64 0fc0 135a 7e1f 7269 20b1 d360 416f 0305 4363 bc4b d593 f112 e299 f680 2f14 e667
-'''}
+_L = {}
+_L['14B'] = '''
+194e e529 9b21 2546 01ab 5c7f 60f2 aca8 d941 3ad9 3039 8c63 41e0 5f28 3bb4 d425 0a11 3be1 9895 1f9b 7398 06fc 8e6d
+5af5 fb77 40c5 45b4 8f63 1046 75d4 1896 3a8e 1673 a810 5cde 813f f212 80c2 61f8 45b4 0db6 4702 6632 1eda 2757 8c33
+8674 118b 3de9 3cdf 6754 247b e478 f577 b29c ceeb 4e18 21a5 e15a 3067 ae45 a06f e24d 672f 7673 7aa2 a835 23b4 6ca7
+b011 e37f a066 a2ce 8919 ee22 d94a 8170 54e9 e536 7260 a9d2 807d f680 73a8 f680 7a53 5e61 b67f aec6 f47b ca3d d22f
+dda7 aed8 1294 e2ff 11ee 343d a095 44c5 4c13 ed7c 28ef 773a f996 8b8f 418a 84e2 6a1f 1747 f20f bdb8 6b55 2ab8 0243
+0da6 493c 608e 9262 12ea 5836 7288 5118 5552 4eba 72da 9433 da01 cbdb e3c2 e28c c865
+'''
+_L['16E'] = '''
+dfc4 550b 2515 d914 cd1b 4c34 4e3c 9fae 54da cbfd 1f6f 8a32 e87f c55d 5091 5488 abc2 a945 1550 19e0 3c92 54a5 3bc8
+c126 3bc8 b3d0 c61d 173b 580e 9aaa e4f3 f50e 7cfe e176 ad07 fd15 a4d0 1dc3 62d3 ba3d 5eea 55d3 ecfb 5e9a 5610 c119
+f667 d816 c5d3 f680 de9b
+'''
 _pat = re.compile(r"^# %% \[HÜCRE ([^\]]+)\]", re.M)
 _nbs = {}
 for _src in In:
@@ -18,7 +25,7 @@ _h = lambda l: hashlib.md5(l.encode()).hexdigest()[:4]
 for _k, _r in _L.items():
     _ref, _nb = _r.split(), _nbs.get(_k, [])
     _nbh = {_h(l) for l in _nb}
-    print(f"HÜCRE {_k}: notebook {len(_nb)} / repo {len(_ref)} satır")
+    print(f"\nHÜCRE {_k}: notebook {len(_nb)} / repo {len(_ref)} satır")
     for l in [l for l in _nb if _h(l) not in set(_ref)][:8]:
         print(f"   + {l[:110]}")
     print(f"   - eksik repo satır no: {[i + 1 for i, h in enumerate(_ref) if h not in _nbh][:25]}")
