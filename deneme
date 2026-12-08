@@ -1,32 +1,30 @@
--- TABLO 6) BORÇ ÖDEME 1. SIRADA OLANLAR: arama ihtimali aralığı × neden dilimi
-SELECT ARALIK,
-       NVL(DILIM_GRUBU, 'TOPLAM')              AS DILIM_GRUBU,
+-- TABLO 7) ARAMA İHTİMALİ ARALIĞI × NEDEN ADJ'DE BORÇ ÖDEME SIRASI
+SELECT ARALIK, BORC_SIRASI,
        COUNT(*)                                AS KISI,
        SUM(ARADI)                              AS ARAYAN,
        ROUND(100 * SUM(ARADI) / COUNT(*), 1)   AS YUZDE_ARAYAN
 FROM (
   SELECT CASE
-           WHEN l.ARAMA_OLASILIGI >= 0.8 THEN '1) %80+'
-           WHEN l.ARAMA_OLASILIGI >= 0.7 THEN '2) %70-80'
-           WHEN l.ARAMA_OLASILIGI >= 0.6 THEN '3) %60-70'
-           WHEN l.ARAMA_OLASILIGI >= 0.5 THEN '4) %50-60'
-           ELSE                               '5) %50 alti'
+           WHEN l.ARAMA_OLASILIGI >= 0.9 THEN '1) %90+'
+           WHEN l.ARAMA_OLASILIGI >= 0.8 THEN '2) %80-90'
+           WHEN l.ARAMA_OLASILIGI >= 0.7 THEN '3) %70-80'
+           WHEN l.ARAMA_OLASILIGI >= 0.6 THEN '4) %60-70'
+           ELSE                               '5) %60 alti'
          END AS ARALIK,
          CASE
-           WHEN l.NEDEN_DILIM = 10            THEN 'a) dilim 10'
-           WHEN l.NEDEN_DILIM IN (8, 9)       THEN 'b) dilim 8-9'
-           WHEN l.NEDEN_DILIM BETWEEN 5 AND 7 THEN 'c) dilim 5-7'
-           ELSE                                    'd) dilim 0-4'
-         END AS DILIM_GRUBU,
+           WHEN r.CALL_REASON_1 = 'Borç ödeme işlemleri' THEN '1. sira'
+           WHEN r.CALL_REASON_2 = 'Borç ödeme işlemleri' THEN '2. sira'
+           WHEN r.CALL_REASON_3 = 'Borç ödeme işlemleri' THEN '3. sira'
+           ELSE                                               '4. yok'
+         END AS BORC_SIRASI,
          NVL(c.KK_ARADI, 0) AS ARADI
   FROM BNS_BOT_LISTE l
   CROSS JOIN BNS_BOT_TARIH t
-  INNER JOIN DM_CAD.OUT_MIM_CALL_REASON_ADJ_MODEL r
-          ON r.PARTY_ID = l.PARTY_ID
-         AND r.DATA_DATE = t.SKOR_TARIHI
+  LEFT JOIN DM_CAD.OUT_MIM_CALL_REASON_ADJ_MODEL r
+         ON r.PARTY_ID = l.PARTY_ID
+        AND r.DATA_DATE = t.SKOR_TARIHI
   LEFT JOIN BNS_BOT_CAGRI c ON c.PARTY_ID = l.PARTY_ID
-  WHERE r.CALL_REASON_1 = 'Borç ödeme işlemleri'
-    AND l.ARAMA_OLASILIGI IS NOT NULL
+  WHERE l.ARAMA_OLASILIGI IS NOT NULL
 )
-GROUP BY ARALIK, ROLLUP(DILIM_GRUBU)
-ORDER BY ARALIK, 2;
+GROUP BY ARALIK, BORC_SIRASI
+ORDER BY ARALIK, BORC_SIRASI;
