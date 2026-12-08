@@ -669,11 +669,17 @@ MAX_AKSAM_HAFTA  = 2           # SERT tavan: agent ay içinde en fazla bu kadar 
 # gece (GECE_BASLANGIC) yapıyorsa Pzt–Cum HER GÜN gece (hafta içi off yok, resmi tatil dahil).
 # Cmt: GECE ya da OFF (gündüz yasak) — Cmt gece ise Pazar OFF, Cmt off ise Pazar ihtiyaç
 # varsa GECE DIŞI bir vardiyada çalışır; Pazar gecesini başkası alır. Cmt gece sayısı
-# HS_GECE_UST_SERT ile ≤ talep. Mesaiye kalamaz / hamile-süt / İngilizceci kapsam dışı.
+# HS_GECE_UST_SERT ile ≤ talep. Hamile-süt / İngilizceci kapsam dışı.
+# MESAİYE KALAMAZ (2026-12-08): Pzt–Per gece, CUMA OFF, Cmt GECE (zorunlu), Pazar OFF (5 gün).
 GECE_HAFTA_KESINTISIZ = True   # False → H20I kurulmaz
+GECE_HAFTA_CMT_ONCELIK = True  # True → Cmt gecesini ÖNCE o haftanın gececileri alır: gececi olmayan
+                               #   Cmt gecesine ancak TÜM gececiler Cmt gece çalışıyorsa girer (SERT).
+                               #   2026-12-08 kitle koşusu: 8 gececinin 7'si Cmt off, Cmt 00'ı Cuma off'lu
+                               #   5 kişi NORM ile aldı (gececiye 6. gün = mesai → model ucuzu seçti).
 GECE_HAFTA_OFF_T_ENGEL = True  # True → Pzt–Cum'da off_t (yumuşak talep) olan kişi o hafta geceye
                                #   atanmaz (izin/off_t2 zaten engelliyor: o gün x açılmıyor)
                                # İngilizceci MUAF — kendi gece rotasyonu (H14F).
+                               # Mesaiye kalamaz için Pzt–Per + Cmt'ye bakılır (Cuma zaten off).
                                # GECE_ROTASYON BOŞSA gece takım tipi: H20I'nın gece kişisi
                                #   olamayacağı üye (Pzt–Cum izin/off_t2/off_t) gece takımından
                                #   ayrılabilir (H19 kapısı h20i_gece_engel) → INFEASIBLE olmaz.
@@ -3911,21 +3917,35 @@ TAKIM_TIP_MIN_ORAN = 0.0   # SABİT — ayar DEĞİL (kullanıcı kuralı: 0 →
 # (tip_yasak gibi): seçenek sayımına ve H19C kapasitesine girmez, ayrılma kapısı açılır;
 # H19E sınır kilidi de geceye kilitlemez. Kapsam H20I ile AYNI (mesaiye kalamaz,
 # hamile/süt, İngilizceci hariç). Rotasyon doluyken gece takım tipi değil → yalnız H19E okur.
+# Mesaiye kalamaz (2026-12-08): zorunlu günleri Pzt–Per + Cmt gece; resmi tatilde çalışamaz (H16).
 h20i_gece_engel = set()                            # (agent, hafta) → o hafta gece kişisi olamaz
+
+
+def _h20i_zorunlu_gunler(a, gunler):
+    """H20I'da gececinin MUTLAKA gece çalışacağı günler (normal: Pzt–Cum; mesaiye kalamaz: Pzt–Per + Cmt)."""
+    return [ds for ds in gunler
+            if dt.date.fromisoformat(ds).weekday() < (4 if a in mesai_yok else 5)
+            or (a in mesai_yok and dt.date.fromisoformat(ds).weekday() == 5)]
+
+
 if GECE_HAFTA_KESINTISIZ:
     for a in AGENTS:
-        if a in mesai_yok or a in hafta_sonu_yasak or a in eng_agents:
+        if a in hafta_sonu_yasak or a in eng_agents:
             continue
         _ot19 = off_soft_map.get(a, set())
         for wk, gunler in haftalar.items():
             _pc19 = [ds for ds in gunler if dt.date.fromisoformat(ds).weekday() < 5]
-            _gv19 = [any((a, ds, v) in x and saat[(ds, v)][0] in GECE_BASLANGIC
-                         for v in gun_vardiyalari.get(ds, [])) for ds in _pc19]
-            if not any(_gv19):
+            if not any((a, ds, v) in x and saat[(ds, v)][0] in GECE_BASLANGIC
+                       for ds in _pc19 for v in gun_vardiyalari.get(ds, [])):
                 continue                           # o hafta Pzt–Cum geceye zaten giremez
+            _zg19 = _h20i_zorunlu_gunler(a, gunler)
+            _gv19 = [any((a, ds, v) in x and saat[(ds, v)][0] in GECE_BASLANGIC
+                         for v in gun_vardiyalari.get(ds, []))
+                     and not (a in mesai_yok and dt.date.fromisoformat(ds) in _TATIL)
+                     for ds in _zg19]
             if (not all(_gv19)
                     or (GECE_HAFTA_OFF_T_ENGEL
-                        and any(dt.date.fromisoformat(ds) in _ot19 for ds in _pc19))):
+                        and any(dt.date.fromisoformat(ds) in _ot19 for ds in _zg19))):
                 h20i_gece_engel.add((a, wk))
 
 
@@ -6048,8 +6068,13 @@ else:
 # "Gece kişisi" = Pzt–Cum'dan herhangi birinde gece çalışan. Yalnız Cmt ya da Pazar
 #   gecesi çalışan bu tanıma GİRMEZ (hafta sonu mevcut kurallarla kapanır).
 # Gösterge H20'nin agent_tip'inden BAĞIMSIZ → resmi tatil haftasında da kurulur.
-# KAPSAM DIŞI: mesaiye kalamaz (mevcut yapı: gece haftasında hafta içi off alabilir),
-#   hamile/süt (h.sonu çalışamaz, geceye giremez), İngilizceci (2026-12-07:
+# MESAİYE KALAMAZ (kitle 2026-12-08, kullanıcı): mesai yapamaz → Pzt–Per gece, CUMA OFF,
+#   Cmt GECE (zorunlu — "Cmt ihtiyaç olduğundan"), Pazar OFF. Pzt–Per / Cmt'de izin/off_t → gececi olamaz.
+# CMT ÖNCELİĞİ (GECE_HAFTA_CMT_ONCELIK, 2026-12-08): Cmt gecesini önce o haftanın gececileri alır;
+#   gececi olmayan (İngilizceci hariç) ancak TÜM gececiler Cmt gece çalışıyorsa girebilir.
+#   Kurgu: hafta başına `acik` göstergesi; her gececi için acik + g − cmt_gece ≤ 1;
+#   gececi olmayanın Cmt gece x'i ≤ acik + g.
+# KAPSAM DIŞI: hamile/süt (h.sonu çalışamaz, geceye giremez), İngilizceci (2026-12-07:
 #   kendi gece rotasyonu H14F hafta içi + hafta sonu gecesini birlikte tutuyor).
 # KİTLE: gösterge adı gece_kisi_hafta — H14C'nin gece_hafta sözlüğüyle (lokasyon
 #   nöbeti, H19 okur) ÇAKIŞMASIN.
@@ -6062,9 +6087,11 @@ else:
 #   (gece kişisiyse ikisi birden olmaz; HS_TEK_GUN kapalı modelde de geçerli).
 gece_kisi_hafta = {}                             # (agent, hafta) → BoolVar
 _kt_h20i = []                                    # TESHIS_MODU
-_h20i_kapsam = [a for a in AGENTS if a not in mesai_yok and a not in hafta_sonu_yasak
-                and a not in eng_agents]
+_h20i_kapsam = [a for a in AGENTS if a not in hafta_sonu_yasak and a not in eng_agents]
 _h20i_offt = 0                                   # off_t yüzünden geceye kapanan (agent, hafta)
+_h20i_cmt = {}                                   # hafta → [(g, Cmt gece x'leri)] gececi adayları
+_kt_h20i_cmt = []                                # TESHIS: Cmt önceliği
+_h20i_cmt_n = 0                                  # Cmt önceliği kurulan hafta
 _h20i_kovasiz = []                               # Pzt–Cum'da gece kovası olmayan gün içeren hafta
 
 
@@ -6096,13 +6123,22 @@ if GECE_HAFTA_KESINTISIZ:
             _gx = {ds: _gece_gun_x(a, ds) for ds in _pc}
             if not any(_gx.values()):
                 continue                         # bu hafta Pzt–Cum geceye hiç giremez
+            _mk = a in mesai_yok
             g = model.NewBoolVar(f"gecehafta_{a}_{wk[0]}{wk[1]}")
             gece_kisi_hafta[(a, wk)] = g
             for ds in _pc:
                 for xv in _gx[ds]:
                     _kt_h20i.append(model.Add(g >= xv))           # Pzt–Cum gece → gece kişisi
-                _kt_h20i.append(model.Add(sum(_gx[ds]) >= g))     # gece kişisi → o gün de gece
+            for ds in _h20i_zorunlu_gunler(a, gunler):            # normal Pzt–Cum; mk Pzt–Per + Cmt
+                _kt_h20i.append(model.Add(sum(_gece_gun_x(a, ds)) >= g))   # gece kişisi → o gün gece
+            if _mk:                                               # mesaiye kalamaz: Cuma + Pazar OFF
+                for ds in [d for d in _pc if dt.date.fromisoformat(d).weekday() == 4] + _pz:
+                    for v in gun_vardiyalari.get(ds, []):
+                        if (a, ds, v) in x:
+                            _kt_h20i.append(model.Add(x[(a, ds, v)] + g <= 1))
             _ct_gece = [xv for ds in _ct for xv in _gece_gun_x(a, ds)]
+            if _ct:
+                _h20i_cmt.setdefault(wk, []).append((g, _ct_gece))
             for ds in _ct:
                 for v in gun_vardiyalari.get(ds, []):
                     if (a, ds, v) in x and saat[(ds, v)][0] not in GECE_BASLANGIC:
@@ -6113,10 +6149,29 @@ if GECE_HAFTA_KESINTISIZ:
                     if (a, ds, v) in x]
             if _ct_gece and _pzx:
                 _kt_h20i.append(model.Add(sum(_ct_gece) + sum(_pzx) <= 2 - g))  # Cmt gece → Pazar off
-            if GECE_HAFTA_OFF_T_ENGEL and any(dt.date.fromisoformat(ds) in _offt for ds in _pc):
+            if GECE_HAFTA_OFF_T_ENGEL and any(dt.date.fromisoformat(ds) in _offt
+                                              for ds in _h20i_zorunlu_gunler(a, gunler)):
                 _kt_h20i.append(model.Add(g == 0))                # off_t olan hafta → gece yok
                 _h20i_offt += 1
     _tes_ekle("H20I_gece_hafta_kesintisiz", *_kt_h20i)
+
+    # ── CMT ÖNCELİĞİ: Cmt gecesini önce o haftanın gececileri alır ──
+    if GECE_HAFTA_CMT_ONCELIK:
+        for wk, _lst in sorted(_h20i_cmt.items()):
+            _ct = [ds for ds in haftalar[wk] if dt.date.fromisoformat(ds).weekday() == 5]
+            _dis = [(a, xv) for a in AGENTS if a not in eng_agents
+                    for ds in _ct for xv in _gece_gun_x(a, ds)]
+            if not _dis:
+                continue
+            acik = model.NewBoolVar(f"cmtgeceacik_{wk[0]}{wk[1]}")   # 1 → tüm gececiler Cmt gecede
+            for g, _cg in _lst:
+                _kt_h20i_cmt.append(model.Add(acik + g - sum(_cg) <= 1))
+            for a, xv in _dis:
+                _ga = gece_kisi_hafta.get((a, wk))
+                _kt_h20i_cmt.append(model.Add(xv <= acik + _ga) if _ga is not None
+                                    else model.Add(xv <= acik))
+            _h20i_cmt_n += 1
+        _tes_ekle("H20I_cmt_gece_oncelik", *_kt_h20i_cmt)
 
     # ── ÖN KONTROL: her hafta, gece kişisi olabilecek agent sayısı ↔ gece talebi ──
     # Gece kişisi Pzt–Cum her gün gece çalıştığı için hafta içi gece atananı günden güne
@@ -6126,6 +6181,10 @@ if GECE_HAFTA_KESINTISIZ:
     print(f"gece haftası Pzt–Cum kesintisiz + Cmt gece ya da off [SERT]: {len(_h20i_kapsam)} "
           f"agent kapsamda, {len(gece_kisi_hafta)} (agent, hafta) göstergesi, {len(_kt_h20i)} kısıt | "
           f"off_t engeli: {_h20i_offt} (agent, hafta)" + ("" if GECE_HAFTA_OFF_T_ENGEL else " (KAPALI)"))
+    print(f"  mesaiye kalamaz kapsamda: {sum(1 for a in _h20i_kapsam if a in mesai_yok)} agent "
+          f"(Pzt–Per gece, Cuma off, Cmt gece, Pazar off)")
+    print(f"  Cmt önceliği [SERT]: " + (f"{_h20i_cmt_n} hafta — Cmt gecesine gececi olmayan ancak tüm "
+          f"gececiler Cmt gecedeyse girer" if GECE_HAFTA_CMT_ONCELIK else "KAPALI"))
     print(f"    {'hafta':<9} {'aday':>5} {'Pzt–Cum gece talep min..max':>28} {'Cmt gece':>9} {'Pzr gece':>9}")
     for wk, gunler in sorted(haftalar.items()):
         _hi = [ds for ds in gunler if dt.date.fromisoformat(ds).weekday() < 5]
@@ -8187,11 +8246,23 @@ if GECE_HAFTA_KESINTISIZ:
             _gece = [d for d in _pc if d in _g and _g[d][0] in GECE_BASLANGIC]
             if not _gece:
                 continue                       # bu hafta gece kişisi değil
-            _kes = [d for d in _pc if d not in _gece]
+            _mk = a in mesai_yok
+            _zor = [d for d in _pc if d.weekday() < (4 if _mk else 5)]
+            _kes = [d for d in _zor if d not in _gece]
             if _kes:
                 _i.append((a, f"W{wk[1]}: gece haftası ama {', '.join(str(d) for d in _kes)} gece değil"))
             _ct = [d for d in _gd if d.weekday() == 5 and d in _g]
             _ct_gunduz = [d for d in _ct if _g[d][0] not in GECE_BASLANGIC]
+            if _mk:                            # mesaiye kalamaz: Cuma off, Cmt gece, Pazar off
+                _cu = [d for d in _pc if d.weekday() == 4 and d in _g]
+                if _cu:
+                    _i.append((a, f"W{wk[1]}: mesaiye kalamaz gececi ama Cuma {_cu[0]} çalışma"))
+                _ctp = [d for d in _gd if d.weekday() == 5]
+                if _ctp and not (_ctp[0] in _g and _g[_ctp[0]][0] in GECE_BASLANGIC):
+                    _i.append((a, f"W{wk[1]}: mesaiye kalamaz gececi ama Cmt {_ctp[0]} gece değil"))
+                _pzm = [d for d in _gd if d.weekday() == 6 and d in _g]
+                if _pzm:
+                    _i.append((a, f"W{wk[1]}: mesaiye kalamaz gececi ama Pazar {_pzm[0]} çalışma"))
             if _ct_gunduz:
                 _i.append((a, f"W{wk[1]}: gece haftası ama Cmt {_ct_gunduz[0]} "
                               f"{_g[_ct_gunduz[0]][0]} (gece ya da off olmalı)"))
@@ -8203,12 +8274,36 @@ if GECE_HAFTA_KESINTISIZ:
             if _pzr and len(_ct) > len(_ct_gunduz):
                 _i.append((a, f"W{wk[1]}: Cmt gece + Pazar {_pzr[0]} ikisi de çalışma"))
             if GECE_HAFTA_OFF_T_ENGEL:
-                _ot = [d for d in _pc if d in off_soft_map.get(a, set())]
+                _ot = [d for d in (_zor + ([d for d in _gd if d.weekday() == 5] if _mk else []))
+                       if d in off_soft_map.get(a, set())]
                 if _ot:
                     _i.append((a, f"W{wk[1]}: gece haftası ama off_t {_ot[0]}"))
 _kd_ekle("H20I gece haftası Pzt–Cum kesintisiz + Cmt gece/off", "agent×hafta", _i,
-         f"kapsam {len(_h20i_kapsam)} agent (mesaiye kalamaz + hamile/süt + İngilizceci hariç)"
-         if GECE_HAFTA_KESINTISIZ else "KURAL KAPALI (GECE_HAFTA_KESINTISIZ=False)")
+         f"kapsam {len(_h20i_kapsam)} agent (hamile/süt + İngilizceci hariç; mesaiye kalamaz "
+         f"Pzt–Per + Cmt gece)" if GECE_HAFTA_KESINTISIZ else "KURAL KAPALI (GECE_HAFTA_KESINTISIZ=False)")
+
+# H20I Cmt önceliği: gececi Cmt off iken gececi olmayan (İngilizceci hariç) Cmt gecesinde mi?
+_i = []
+if GECE_HAFTA_KESINTISIZ and GECE_HAFTA_CMT_ONCELIK:
+    _kd_h20i = set(_h20i_kapsam)
+    for wk, gunler in sorted(haftalar.items()):
+        _gd = [dt.date.fromisoformat(ds) for ds in gunler]
+        _ctl = [d for d in _gd if d.weekday() == 5]
+        if not _ctl:
+            continue
+        _c = _ctl[0]
+        _gececi = {a for a in _kd_agent if a in _kd_h20i
+                   and any(d.weekday() < 5 and d in _kd_gv[a] and _kd_gv[a][d][0] in GECE_BASLANGIC
+                           for d in _gd)}
+        _cg = {a for a in _kd_agent if _c in _kd_gv[a] and _kd_gv[a][_c][0] in GECE_BASLANGIC}
+        _bos = sorted(_gececi - _cg)                   # Cmt gece çalışmayan gececi
+        _yab = sorted(a for a in _cg - _gececi if a not in eng_agents)
+        if _bos and _yab:
+            _i.append((str(_c), f"gececi olmayan {len(_yab)} kişi Cmt gecede ({', '.join(_yab[:3])}…), "
+                                f"{len(_bos)} gececi Cmt off ({', '.join(_bos[:3])}…)"))
+_kd_ekle("H20I Cmt gecesi önce o haftanın gececileri", "Cmt", _i,
+         "SERT" if (GECE_HAFTA_KESINTISIZ and GECE_HAFTA_CMT_ONCELIK)
+         else "KURAL KAPALI (GECE_HAFTA_CMT_ONCELIK=False)")
 
 # ── COVERAGE BAND DENETİMİ (esnek band sapması sert ihlal değildir) ──
 _hs_i, _gc_i, _mk_i = [], [], []
