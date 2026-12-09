@@ -1,22 +1,32 @@
-# H20I teşhis — 2-8 Kasım haftası
-_wk = dt.date(2026, 11, 2).isocalendar()[:2]
-print("durum:", solver.StatusName(status), "| GECE_HAFTA_KESINTISIZ:", GECE_HAFTA_KESINTISIZ)
-print("gösterge:", len(gece_kisi_hafta), "| H20I kısıt:", len(_kt_h20i),
-      "| model kısıt toplam:", len(model.Proto().constraints))
-_gun = sorted(haftalar[_wk])
-for a in AGENTS:
-    if not any(solver.Value(xv) for ds in _gun if dt.date.fromisoformat(ds).weekday() < 5
-               for xv in _gece_gun_x(a, ds)):
-        continue
-    _g = gece_kisi_hafta.get((a, _wk))
-    try:
-        _gv = solver.Value(_g) if _g is not None else "YOK"
-    except Exception as e:
-        _gv = f"HATA {e}"
-    _hf = []
-    for ds in _gun:
-        _v = [saat[(ds, v)][0] for v in gun_vardiyalari[ds]
-              if (a, ds, v) in x and solver.Value(x[(a, ds, v)])]
-        _hf.append(_v[0] if _v else "off")
-    print(f"{a:<12} kapsam={a in _h20i_kapsam} mk={a in mesai_yok} eng={a in eng_agents} "
-          f"g={_gv} | " + " ".join(_hf))
+import pickle, glob, os
+import pandas as pd
+
+# 1) klasördeki Model-1 pickle'ları + boyutları
+for f in sorted(glob.glob("m1_*.pkl")):
+    print(f"{f:<35} {os.path.getsize(f)/1e6:6.1f} MB")
+
+# 2) birini aç — CACHE_FILE yoksa adı elle yaz
+PKL = CACHE_FILE                      # ör. "m1_2026_12_a3f9c.pkl"
+with open(PKL, "rb") as fh:
+    r = pickle.load(fh)
+
+_g0 = sorted(r)[0]
+_q0 = list(r[_g0])[0]
+print(f"\ngün: {len(r)}  ({sorted(r)[0]} → {sorted(r)[-1]})")
+print("kuyruklar:", list(r[_g0]))
+print("bir kuyruktaki anahtarlar:", list(r[_g0][_q0]))
+
+# 3) slot bazlı düz tablo → satır sayısı
+satir = []
+for ds, kq in r.items():
+    for q, d in kq.items():
+        if not isinstance(d, dict):
+            continue
+        erl = d.get("erlang_by_slot") or {}
+        for t, kisi in (d.get("mip_by_slot") or {}).items():
+            satir.append({"tarih": ds, "kuyruk": q, "slot": t,
+                          "kisi": kisi, "erlang": erl.get(t)})
+df_m1 = pd.DataFrame(satir)
+print("\ndüz tablo (gün × kuyruk × slot):", df_m1.shape)
+print(df_m1.groupby("kuyruk").size().to_string())
+df_m1.head()
