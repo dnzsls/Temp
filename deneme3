@@ -1,8 +1,12 @@
-SELECT REASON_SAYISI, COUNT(*) AS OTURUM
-FROM (
-  SELECT CLIENT_NO, GVP_SESSION_ID, COUNT(*) AS REASON_SAYISI
-  FROM ( /* senin iç SELECT DISTINCT sorgun, WHERE dahil */ )
-  GROUP BY CLIENT_NO, GVP_SESSION_ID
-)
-GROUP BY REASON_SAYISI
-ORDER BY REASON_SAYISI;
+Model-2 · df_off — özel off (geniş format)										
+Tanecik: 1 satır = agent × izin tipi; gun_N = planlanan ayın N'inci günü.										
+df_izin ile aynı tarih çakışırsa df_izin kazanır.										
+YENİ istenen: tablo KALKAR → tüm satırlar 'izin' tablosuna (agent × gün)										
+										
+Kolon	Açıklama / değerler	Veri türü	Örnek değer · nasıl yazılmalı	Dikkat edilmesi gerekenler	Nerede kullanılıyor (model · hücre)	YENİ kolon	YENİ veri türü	YENİ örnek	YENİ kural / açıklama	Kod değişikliği
+agent_user_code	Agent kimliği	metin	'U111111'  · büyük/küçük FARK EDER	df_agents ile eşleşmeli.	Model-2 · H3, H7, H8D; aylik_kadro_net_v2 K2	izin.agent_user_code	VARCHAR	U111111	—	Hayır
+izin_tipi	izin | off_t | off_t2	metin	'off_t'  · küçültülür ('OFF_T' olur) ama 'İZİN' (Türkçe İ) TANINMAZ → küçük harf yaz	izin: kotadan düşer, kesin. off_t: yumuşak talep (karşılanmazsa ceza). off_t2: kesin blok, kotayı düşürmez. Boş/tanınmayan tip → YOK SAYILIR (normal çalışma).	Model-2 · H7, H7B, H20B; aylik_kadro_net_v2 K2	izin.izin_tipi	VARCHAR	izin · off_t · off_t2	izin: kesin, kotadan düşer · off_t: yumuşak talep · off_t2: kesin, kotadan düşmez. Doğum, idari, süt günü, rapor → 'izin' (sebep yazılmaz). Süt günü hafta içi resmi tatil olan haftada yazılmaz	Hayır
+gun_1 … gun_31	0-1 (1: o gün izinli/off)	0/1	1 / 0  · boş → 0	Ay uzunluğu kadar kolon; tam sayıya çevrilir.	Model-2 · H3, H7, H8D; aylik_kadro_net_v2 K2	izin.tarih	DATE	2026-12-05	1 olan her gün ayrı satır	Hayır
+agent_name, teamleader_name	Gösterim	metin		Kodda okunmuyor.	—	GÖNDERİLMEZ	—	—	gerek yok (kodda okunmuyor)	Hayır
+off_talebi, off_talebi_desc	Talep bilgisi / serbest açıklama	metin		Kodda okunmuyor. off_talebi_desc serbest metin → hassas sebep içerebilir.	—	GÖNDERİLMEZ	—	—	istenmez (KVKK: serbest metin)	Hayır
+↳ YENİ	off_talebi / off_talebi_desc istenmez	—		KVKK: serbest metin sebep taşıyabilir.	—					
