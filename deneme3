@@ -1,28 +1,29 @@
-import pickle, os
-import pandas as pd
-
-PKL = r"/tam/yol/m1_2026_12_xxxxx.pkl"     # ← kendi dosya yolun
-
-print(f"{PKL}  ({os.path.getsize(PKL)/1e6:.1f} MB)")
-with open(PKL, "rb") as fh:
-    r = pickle.load(fh)
-
-_g0 = sorted(r)[0]
-_q0 = list(r[_g0])[0]
-print(f"gün: {len(r)}  ({sorted(r)[0]} → {sorted(r)[-1]})")
-print("kuyruklar:", list(r[_g0]))
-print("bir kuyruktaki anahtarlar:", list(r[_g0][_q0]))
-
-satir = []
-for ds, kq in r.items():
-    for q, d in kq.items():
-        if not isinstance(d, dict):
-            continue
-        erl = d.get("erlang_by_slot") or {}
-        for t, kisi in (d.get("mip_by_slot") or {}).items():
-            satir.append({"tarih": ds, "kuyruk": q, "slot": t,
-                          "kisi": kisi, "erlang": erl.get(t)})
-df_m1 = pd.DataFrame(satir)
-print("düz tablo (gün × kuyruk × slot):", df_m1.shape)
-print(df_m1.groupby("kuyruk").size().to_string())
-df_m1.head()
+Kolon	Açıklama / değerler	Veri türü	Örnek değer · nasıl yazılmalı	Dikkat edilmesi gerekenler	Nerede kullanılıyor (model · hücre)	YENİ kolon	YENİ veri türü	YENİ örnek	YENİ kural / açıklama	Kod değişikliği
+agent_user_code	Agent kimliği (ör. U111111)	metin	'U111111'  · büyük/küçük FARK EDER (tüm tablolarda aynı yazılmalı)	Tekil. Tüm tablolarda eşleşme anahtarı; baş/son boşluk kırpılır.	Model-2 · H3 → tüm hücreler; aylik_kadro_net_v2 K2	agent_user_code	VARCHAR	U111111	Tekil	Hayır
+agent_name	Agent adı	metin	'Agent Adı'	Yalnız gösterim (ön izleme, roster).	Model-2 · H4, H5, H8D, H29, H31	agent_name	VARCHAR	Agent Adı	Yalnız gösterim	Hayır
+teamleader_name	Takım lideri adı	metin	'Lider Adı'  · eğitim takımı 'Eğitim…' / 'egitim…' yazılmalı; TAMAMI BÜYÜK 'EĞİTİM' Türkçe İ yüzünden ELENMEZ	Takım GÖSTERİM adı (lokasyon | lider). Adında 'eğit/egit' geçen takım ELENİR. Ad değişebilir → eşleşme koda göre.	Model-2 · H5 (eğitim eleme), H6, H29; aylik_kadro_net_v2 K2 (eğitim eleme, KUYRUK_TAKIM)	teamleader_name	VARCHAR	Lider Adı	Yalnız gösterim (eğitim takımı artık egitim_flg ile)	Hayır
+teamlead_user_code	Takım lideri kodu	metin	'U900'  · büyük/küçük FARK EDER	Takım anahtarı = working_main_group | teamlead_user_code. Yazım toleransı: teamleader_user_code / teamlead_code / team_lead_user_code. Kolon yoksa isme düşer (uyarı). df_gecmis'teki kodla aynı olmalı.	Model-2 · H6 → H19, H19B, H19I, H20G	teamlead_user_code	VARCHAR	U900	Takım = working_main_group + teamlead_user_code	Hayır
+working_main_group	Lokasyon + kuyruk (ör. samsun_kitle)	metin	'samsun_kitle'  · büyük/küçük FARK EDER (GECE_ROTASYON ile aynı)	Takım anahtarının 1. parçası. GECE_ROTASYON'daki lokasyon yazımıyla BİREBİR aynı olmalı.	Model-2 · H6, H14C (gece nöbeti), H28, H29	working_main_group	VARCHAR	samsun_kitle	Lokasyon + kuyruk; gece_rotasyon ile aynı yazım	Hayır
+line_based_main_group	Kuyruk: kitle_cagrilar | kurumsal_cagrilar | gold_cagrilar	metin	'kitle_cagrilar'  · birebir küçük harf; 'Kitle_Cagrilar' → agent hiç ALINMAZ	Her model kendi kuyruğunu süzer. Yatırımcılar gold_cagrilar altında + yatirim_flg=1.	Model-2 · H4; aylik_kadro_net_v2 K2	kuyruk	VARCHAR	kitle_cagrilar · gold_cagrilar · yatirim_cagrilar · kurumsal_cagrilar	Yatırımcı doğrudan yatirim_cagrilar	Evet
+kismi_calisan_flg	0-1 (1: part-time)	0/1	1 / 0  · '1', 1, 1.0 → evet; boş, 'E', 'True' → 0 sayılır	1 → modelden çıkarılır; PT Model-1'de part_time.count ile ayrı planlanır.	Model-2 · H5; aylik_kadro_net_v2 K2	kismi_calisan_flg	INTEGER 0/1	0	1: part-time → Model-2'ye girmez	Hayır
+pazartesi_izinli_flg … cuma_izinli_flg	0-1 (1: her Pazartesi … her Cuma izinli) — 5 kolon	0/1	1 / 0  · '1', 1, 1.0 → evet; boş, 'E', 'True' → 0 sayılır	İzin olarak kotadan düşer. Agent süt izni flag'liyse resmi tatil olan haftada bu gün YAZILMAZ (tatile sayılır).	Model-2 · H7 (→ izin; H8D, H17 dolaylı); aylik_kadro_net_v2 K2	GÖNDERİLMEZ	—	—	→ izin tablosu: her izinli gün ayrı 'izin' satırı	Evet
+↳ YENİ	Süt izni günü bu flag'lerle DEĞİL df_izin'de 'izin' satırı olarak gelir	—		Hafta içi resmi tatil olan haftada IT o haftanın süt günü satırını yazmaz (bugünkü emilim kuralı).	Model-2 · H7 (df_izin üzerinden)					
+idari_izinli_flg	0-1 (1: tüm ay idari izinde)	0/1	1 / 0  · '1', 1, 1.0 → evet; boş, 'E', 'True' → 0 sayılır	1 → ayın tüm günleri izin.	Model-2 · H7 (→ izin; H8D, H17 dolaylı); aylik_kadro_net_v2 K2	GÖNDERİLMEZ	—	—	→ izin tablosu: ayın her günü 'izin' satırı	Evet
+↳ YENİ	Kolon gönderilmez → df_izin'e ayın her günü 'izin' satırı	—		—	Model-2 · H7 (df_izin)					
+dogum_izni_flg	0-1 (1: doğum izninde)	0/1	1 / 0  · '1', 1, 1.0 → evet; boş, 'E', 'True' → 0 sayılır	1 → ayın tüm günleri izin. KVKK: hassas.	Model-2 · H7, H29 (açıklama); aylik_kadro_net_v2 K2	GÖNDERİLMEZ	—	—	→ izin tablosu: izinli günler 'izin' satırı	Evet
+↳ YENİ	Kolon gönderilmez → df_izin'e izinli günler 'izin' satırı	—		Sebep yazılmaz, sadece 'izin'.	Model-2 · H7 (df_izin)					
+hamile_flg	0-1 (1: hamile)	0/1	1 / 0  · '1', 1, 1.0 → evet; boş, 'E', 'True' → 0 sayılır	KVKK: hassas. Bugün: Cmt/Pzr çalışamaz; hafta içi off_t/off_t2 → İZNE çevrilir, hafta sonu izinleri silinir; arife'de yalnız 09:00-13:00; tatil haftası özel kota.	Model-2 · H7, H14, H8D; türev küme → H16B, H17B; rapor H22, H31; aylik_kadro_net_v2 K2	GÖNDERİLMEZ	—	—	→ hafta_sonu_calisamaz · mesaiye_kalamaz · sabah_calisir · gece_calisamaz = 1	Evet
+↳ YENİ	Kolon gönderilmez. Yerine: hafta_sonu_calisamaz_flg=1 · mesaiye_kalamaz_flg=1 · sabah_calisir_flg=1 · gece_calisamaz_flg=1	—		Kod: H7'deki off_t→izin kuralı hafta_sonu_calisamaz_flg'ye bağlanacak; rapor kolonları (hamile/süt) kalkacak.	Model-2 · H7, H13, H14, H14B, H16; aylik_kadro_net_v2 K2					
+sut_izni_flg	0-1 (1: süt izninde)	0/1	1 / 0  · '1', 1, 1.0 → evet; boş, 'E', 'True' → 0 sayılır	KVKK: hassas. hamile_flg ile aynı muamele + tatil haftasında haftalık izin günü emilir.	Model-2 · H7, H14, H8D; türev küme → H16B, H17B; rapor H22, H31; aylik_kadro_net_v2 K2	GÖNDERİLMEZ	—	—	→ 4 flag = 1 + haftalık süt günü izin tablosuna 'izin'	Evet
+↳ YENİ	Kolon gönderilmez. Yerine: hafta_sonu_calisamaz_flg=1 · mesaiye_kalamaz_flg=1 · sabah_calisir_flg=1 · gece_calisamaz_flg=1 + haftalık izin günü df_izin'e	—		Hafta içi resmi tatil olan haftada süt günü df_izin'e yazılmaz.	Model-2 · H7, H13, H14, H14B, H16; aylik_kadro_net_v2 K2					
+↳ YENİ kolon: hafta_sonu_calisamaz_flg	0-1 (1: Cmt ve Pzr çalışamaz)	0/1	1 / 0  · diğer flag'lerle aynı biçim	Beslendiği durumlar: hamile, süt izni. 1 ise hafta içi off talepleri izne çevrilir.	Model-2 · H7, H14 (bugünkü hamile/süt yerine); aylik_kadro_net_v2 K2	hafta_sonu_calisamaz_flg	INTEGER 0/1	0	1: Cmt ve Pzr çalışamaz	Evet
+sabah_calisir_flg	0-1 (1: yalnız AYNI GÜN biten ve bitişi ≤ 20:00 olan vardiya; başlangıç serbest)	0/1	1 / 0  · '1', 1, 1.0 → evet; boş, 'E', 'True' → 0 sayılır	20:00 sınırı kodda sabit (H13 LIMIT). Gece ve ertesi güne sarkan vardiya kapalı.	Model-2 · H13 (+ H19 takımdan ayrılma, H14F İngilizce 08)	sabah_calisir_flg	INTEGER 0/1	0	1: yalnız aynı gün biten ve bitişi ≤ 20:00 vardiya	Hayır
+↳ YENİ	Beslendiği durumlar: bugünküler + hamile + süt izni	—		Flag sebep taşımaz.	Model-2 · H13					
+mesaiye_kalamaz_flg	0-1 (1: mesai yazılmaz)	0/1	1 / 0  · '1', 1, 1.0 → evet; boş, 'E', 'True' → 0 sayılır	Resmi tatilde çalışamaz; çalışma günü ≤ ayın iş günü; haftada ≤ müsait hafta içi gün; arife'de yalnız 09:00-13:00; her hafta sonu çalışır (yumuşak); off'lar peş peşe olmasın (yumuşak).	Model-2 · H16, H16B, H16C, H16E, H17, H17B, H18M, H14C, H8D; aylik_kadro_net_v2 K2	mesaiye_kalamaz_flg	INTEGER 0/1	0	1: mesai yazılmaz, resmi tatilde çalışmaz	Hayır
+↳ YENİ	Beslendiği durumlar: bugünküler + hamile + süt izni	—		Resmi tatil yasağı buradan geldiği için ayrı 'resmi_tatil' flag'i gerekmez.	Model-2 · H16 …					
+↳ YENİ kolon: gece_calisamaz_flg	0-1 (1: 00:00'da BAŞLAYAN vardiyaya yazılamaz)	0/1	1 / 0  · diğer flag'lerle aynı biçim	Beslendiği durumlar: kıdem < 6 ay (bugün df_kidem'den hesaplanıyor; kıdemi bilinmeyen de kıdemsiz), hamile, süt izni. 19:00-03:00 gibi akşam vardiyaları serbest.	Model-2 · H14B (bugünkü df_kidem kuralı yerine)	gece_calisamaz_flg	INTEGER 0/1	0	1: 00:00'da başlayan vardiyaya yazılamaz	Evet
+english_flg	0-1 (1: İngilizce hizmet veren)	0/1	1 / 0  · '1', 1, 1.0 → evet; boş, 'E', 'True' → 0 sayılır	Yalnız kitle + gold. 24 saat en az 1 İngilizceci tabanı; gece rotasyonu INGILIZCE['gece_rotasyon'].	Model-2 · H8, H14F, H19, H19H, H19G	english_flg	INTEGER 0/1	0	1: İngilizce hizmet veren (kitle, gold)	Hayır
+provizyon_flg	0-1 (1: provizyon hattı agentı)	0/1	1 / 0  · '1', 1, 1.0 → evet; boş, 'E', 'True' → 0 sayılır	Yalnız kurumsal + yatırım. Hafta sonu flexy (10-14 + 18-22), hafta içi hat PROVIZYON['hi_hat'].	Model-2 kurumsal/yatırım · H14D, H14E	provizyon_flg	INTEGER 0/1	0	1: provizyon hattı (kurumsal, yatırım)	Hayır
+yatirim_flg	0-1 (1: yatırım agentı)	0/1	1 / 0  · '1', 1, 1.0 → evet; boş, 'E', 'True' → 0 sayılır	Yatırım modeli gold_cagrilar içinden yatirim_flg=1 olanları alır. Gold modeli bu flag'i SÜZMÜYOR → line_based_main_group düzelmediyse yatırımcılar gold'da da görünür (sunucuda kontrol).	Model-2 yatırım · H4; aylik_kadro_net_v2 K2 (KUYRUK_TAKIM)	GÖNDERİLMEZ	—	—	→ kuyruk = 'yatirim_cagrilar'	Evet
+(bugün yok)	Yeni kolon					egitim_flg	INTEGER 0/1	0	1: eğitim takımında → plana girmez	Evet
+(bugün yok)	Yeni kolon					kidem_ay	NUMBER	9.83	Kıdem, ay (ondalık)	Evet
