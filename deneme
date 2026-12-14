@@ -1,11 +1,10 @@
-Model-2 · df_gecmis — TAKIM geçmiş vardiya dağılımı										
-Geç vardiya (≥ 15:00) hep aynı takıma düşmesin diye (H19B).										
-YENİ istenen: tablo 'gecmis_takim' · gönderen: IT · 1 satır = takım × vardiya (geçmiş dönem toplamı) (sağdaki mavi başlıklı kolonlar)										
+Model-2 · df_gecmis_kisi — KİŞİ geçmiş vardiya										
+Gece hep aynı kişiye düşmesin diye (H19G). Yalnız hafta içi, aynı yıl, planlanan aydan ÖNCEKİ aylar.										
+YENİ istenen: tablo 'gecmis_kisi' · gönderen: IT · 1 satır = agent × vardiya · yalnız hafta içi, aynı yıl, planlanan aydan önceki aylar (sağdaki mavi başlıklı kolonlar)										
 										
 Kolon	Açıklama / değerler	Veri türü	Örnek değer · nasıl yazılmalı	Dikkat edilmesi gerekenler	Nerede kullanılıyor (model · hücre)	YENİ kolon	YENİ veri türü	YENİ örnek	YENİ kural / açıklama	Kod değişikliği
-teamleader_name	Takım lideri adı	metin	'Lider Adı'	Yalnız gösterim.	Model-2 · H19B, H29	teamleader_name	VARCHAR	Lider Adı	Yalnız gösterim	Hayır
-teamlead_user_code	Takım lideri kodu	metin	'U900'  · büyük/küçük FARK EDER	df_agents ile aynı olmalı; eşleşmezse takım H19B'de sessizce CEZASIZ kalır (hata vermez).	Model-2 · H19B	teamlead_user_code	VARCHAR	U900	agent tablosuyla aynı	Hayır
-working_main_group	Lokasyon + kuyruk	metin	'samsun_kitle'  · büyük/küçük FARK EDER	Takım anahtarının 1. parçası.	Model-2 · H19B	working_main_group	VARCHAR	samsun_kitle	—	Hayır
-shifts_adj	Vardiya ('15:00-24:00' vb.)	metin	'15:00-24:00'  · 'SS:DD-SS:DD', boşluksuz	Başlangıç ≥ 15:00 → geç.	Model-2 · H19B	vardiya	VARCHAR	15:00-00:00	—	Evet
-total_gun_sayisi	O vardiyada çalışılan gün	tam sayı	45	—	Model-2 · H19B, H29	total_gun_sayisi	INTEGER	45	—	Hayır
-gun_agent_ratio	(opsiyonel) gün ÷ agent	ondalık	2.8  · ondalık NOKTA	Varsa okunur.	Model-2 · H19B	gun_agent_ratio	NUMBER	2.8	gün ÷ agent	Hayır
+yil	Yıl	tam sayı	2026	—	Model-2 · H19G	yil	INTEGER	2026	—	Hayır
+rapor_ay_bas	Hangi ayın planı için hazırlandı (AY NUMARASI)	tam sayı	12  · ay numarası (tarih DEĞİL)	Planlanan ayla eşleşen satırlar alınır (Aralık planı → 12); yoksa en büyük ay kullanılır (uyarı basar). İçindeki geçmiş = o aydan ÖNCEKİ aylar.	Model-2 · H19G	rapor_ay_bas	INTEGER	12	Planlanan ayın NUMARASI (tarih değil)	Hayır
+agent_user_code	Agent kimliği	metin	'U111111'  · büyük/küçük FARK EDER	Geçmişi olmayan kişi cezasız.	Model-2 · H19G, H29	agent_user_code	VARCHAR	U111111	—	Hayır
+shift_adj	Vardiya	metin	'00:00-08:00'  · ilk 5 karakter '00:00' ya da '24:00' → gece	00:00 başlayan = gece.	Model-2 · H19G	vardiya	VARCHAR	00:00-08:00	—	Evet
+total_gun_sayisi	Gün sayısı	tam sayı	6	—	Model-2 · H19G	total_gun_sayisi	INTEGER	6	—	Hayır
