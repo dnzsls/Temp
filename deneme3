@@ -1,37 +1,21 @@
-Gruplandırmayı üç aşamada gerçekleştir:
+df_summary = df_result.groupby(
+    "yeni_grup", as_index=False
+)["count"].sum()
 
-AŞAMA 1 - Ürün ayrımı:
-Her alt kırılımın ait olduğu bankacılık ürününü belirle.
-Farklı bankacılık ürünlerini kesinlikle aynı grupta
-birleştirme.
+df_summary["oran"] = (
+    df_summary["count"] / df_test["count"].sum() * 100
+).round(2)
 
-Kredi kartı, banka kartı, bireysel kredi,
-esnek hesap ve vadesiz hesap birbirinden
-bağımsız ürünlerdir.
+df_summary = df_summary.sort_values(
+    "count", ascending=False
+).reset_index(drop=True)
 
-Ürün açıkça belirtilmemişse belirli bir ürüne
-ait olduğunu varsayma.
+print("OLUŞTURULAN GRUP SAYISI:", len(df_summary))
 
-AŞAMA 2 - İşlem ve hacim analizi:
-Her ürünün kendi içerisinde müşteri ihtiyaçlarını,
-işlem benzerliklerini ve çağrı hacimlerini değerlendir.
+display(df_summary)
 
-Yüksek hacimli ve farklı müşteri ihtiyaçlarını
-gerektiğinde ayrı gruplara ayır.
-Düşük hacimli işlemleri ilgili ürün grubunda tut.
+print("DETAY TABLO")
 
-Çağrı hacmi hiçbir durumda farklı ürünlerin
-birleştirilmesine gerekçe olamaz.
-
-AŞAMA 3 - Sonuç kontrolü:
-Cevabı oluşturmadan önce her grubu kontrol et.
-Bir grup birden fazla farklı ürün içeriyorsa ayır.
-Ürünü belirsiz işlemlerin yanlış bir ürün
-grubuna atanmadığından emin ol.
-
-Grup isimleri kısa ve anlaşılır olsun.
-Gereksiz sayıda grup oluşturma.
-Her alt kırılımı yalnızca bir gruba ata.
-Hiçbir alt kırılımı dışarıda bırakma.
-Girdi değerlerini değiştirme.
-Girdi ve çıktı satır sayıları aynı olmalıdır.
+display(df_result[
+    ["yeni_grup", "alt_kirilim", "count", "oran"]
+])
