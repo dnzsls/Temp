@@ -1,3 +1,106 @@
+import pandas as pd
+from io import StringIO
+
+# Her alt kırılıma benzersiz ID ver
+df_input = df_test.copy().reset_index(drop=True)
+df_input["id"] = df_input.index + 1
+
+messages = [
+    {
+        "role": "system",
+        "content": """
+Sen bankacılık çağrı merkezi analitiği konusunda
+uzman bir veri analistisin.
+
+Sana verilen ana başlığa ait alt kırılımları
+inceleyerek anlamlı, anlaşılır ve aksiyona
+dönüştürülebilir yeni gruplar oluştur.
+
+Gruplandırma öncelikleri:
+
+1. Ürün benzerliği
+2. Müşteri ihtiyacı ve işlem benzerliği
+3. Çağrı hacmi ve yüzdesel ağırlık
+
+AŞAMA 1 - Ürün Ayrımı
+
+- Her alt kırılımın hangi bankacılık ürününe
+  ait olduğunu belirle.
+- Farklı bankacılık ürünlerini aynı grupta birleştirme.
+- Kredi kartı, banka kartı, bireysel kredi,
+  esnek hesap ve vadesiz hesap farklı ürünlerdir.
+- Örneğin Esnek Hesap Hesap Kesim Tarihi,
+  kredi kartı grubuna dahil edilmemelidir.
+- Ürünü açıkça belirtilmeyen işlemleri anlamına
+  göre değerlendir.
+- Ürünü belli olan işlemleri Diğer grubuna atma.
+
+AŞAMA 2 - İşlem ve Hacim Analizi
+
+- Aynı ürüne ait benzer müşteri ihtiyaçlarını
+  aynı grupta birleştir.
+- Yüksek hacimli ve farklı müşteri ihtiyaçlarını
+  gerektiğinde ayrı grupla.
+- Toplam çağrı hacmi %3'ün altında kalan grupları,
+  mümkünse aynı ürüne ait anlamlı bir grupla birleştir.
+- Düşük hacim nedeniyle farklı ürünleri birleştirme.
+- Gereksiz sayıda grup oluşturma.
+- Grup sayısını önceden belirleme.
+- Grup isimleri kısa, anlaşılır ve kapsayıcı olsun.
+
+AŞAMA 3 - Sonuç Kontrolü
+
+- Oluşturulan grupları ürün ve işlem benzerliği
+  açısından tekrar kontrol et.
+- Gereksiz oluşturulan düşük hacimli grupları incele.
+- Grup isimlerinin içerdiği işlemleri temsil
+  ettiğinden emin ol.
+- Her ID yalnızca bir gruba atanmalıdır.
+- Hiçbir ID dışarıda bırakılmamalıdır.
+- Yeni ID oluşturulmamalıdır.
+- Hatalı gruplandırmaları çıktı öncesinde düzelt.
+
+ÇIKTI FORMATI
+
+Sonucu yalnızca ham CSV formatında ver.
+
+İlk satır kesinlikle şu şekilde olmalıdır:
+id,yeni_grup
+
+Örnek çıktı:
+1,Vadesiz Hesap İşlemleri
+2,Kredi Kartı İşlemleri
+3,Vadesiz Hesap İşlemleri
+
+- Örnekteki grupları zorunlu grup olarak kullanma.
+- Yalnızca id ve yeni_grup kolonlarını döndür.
+- ID değerlerini değiştirme.
+- Aynı gruba ait satırlarda grup ismini birebir
+  aynı şekilde yaz.
+- Markdown veya kod bloğu kullanma.
+- Açıklama yazma.
+- Virgül içeren grup isimlerini çift tırnak içine al.
+- Girdi ve çıktı satır sayıları aynı olmalıdır.
+"""
+    },
+    {
+        "role": "user",
+        "content": df_input[
+            ["id", "ana_baslik", "alt_kirilim", "count", "oran"]
+        ].to_csv(index=False)
+    }
+]
+
+# LLM çağrısı
+response = client.chat.completions.create(
+    model="cyankiwi/Qwen3.6-35B-A3B-AWQ-4bit",
+    messages=messages,
+    temperature=0.1
+)
+
+response_text = response.choices[0].message.content
+
+# CSV temizleme
 response_clean = (
     response_text
     .replace("```csv", "")
@@ -5,49 +108,33 @@ response_clean = (
     .strip()
 )
 
-df_result = pd.read_csv(StringIO(response_clean))
-
-df_result.columns = df_result.columns.str.strip()
-
+df_mapping = pd.read_csv(StringIO(response_clean))
+df_mapping.columns = df_mapping.columns.str.strip()
 
 # Kolon kontrolü
-expected_cols = [
-    "ana_baslik", "yeni_grup",
-    "alt_kirilim", "count", "oran"
-]
-
-if list(df_result.columns) != expected_cols:
+if list(df_mapping.columns) != ["id", "yeni_grup"]:
     raise ValueError("CSV kolon formatı hatalı!")
 
+# ID kontrolü
+if sorted(df_mapping["id"]) != sorted(df_input["id"]):
+    raise ValueError("Eksik, fazla veya tekrarlanan ID var!")
 
-# Satır sayısı kontrolü
-if len(df_result) != len(df_test):
-    raise ValueError("Girdi ve çıktı satır sayıları farklı!")
+# Grup ismi kontrolü
+if df_mapping["yeni_grup"].isna().any():
+    raise ValueError("Boş grup ismi var!")
 
+df_mapping["yeni_grup"] = df_mapping["yeni_grup"].str.strip()
 
-# Alt kırılım kontrolü
-if sorted(df_result["alt_kirilim"]) != sorted(df_test["alt_kirilim"]):
-    raise ValueError("Alt kırılımlar farklı!")
+if df_mapping["yeni_grup"].eq("").any():
+    raise ValueError("Boş grup ismi var!")
 
-
-# Count kontrolü
-if df_result["count"].sum() != df_test["count"].sum():
-    raise ValueError("Toplam count değerleri farklı!")
-
-
-# Orijinal count ve oran değerlerini kullan
-df_result = df_result[
-    ["ana_baslik", "alt_kirilim", "yeni_grup"]
-].merge(
-    df_test[["ana_baslik", "alt_kirilim", "count", "oran"]],
-    on=["ana_baslik", "alt_kirilim"],
+# Orijinal veriyle birleştir
+df_result = df_input.merge(
+    df_mapping,
+    on="id",
     how="left",
     validate="one_to_one"
 )
-
-if df_result[["count", "oran", "yeni_grup"]].isna().any().any():
-    raise ValueError("Eksik veya eşleşmeyen değer var!")
-
 
 # Grup bazında özet tablo
 df_summary = df_result.groupby(
@@ -56,19 +143,17 @@ df_summary = df_result.groupby(
 
 df_summary["oran"] = (
     df_summary["count"] /
-    df_test["count"].sum() * 100
+    df_input["count"].sum() * 100
 ).round(2)
 
 df_summary = df_summary.sort_values(
     "count", ascending=False
 ).reset_index(drop=True)
 
-
-# Yeni grupları göster
+# Özet tablo
 print("OLUŞTURULAN GRUP SAYISI:", len(df_summary))
 
 display(df_summary)
-
 
 # Detay tablo
 print("\nDETAY TABLO")
@@ -82,12 +167,10 @@ display(
     ).reset_index(drop=True)
 )
 
-
-# Toplam kontrolleri
+# Kontroller
 print("\nKONTROLLER")
-
-print("Girdi satır sayısı:", len(df_test))
+print("Girdi satır sayısı:", len(df_input))
 print("Çıktı satır sayısı:", len(df_result))
-print("Girdi count:", df_test["count"].sum())
+print("Girdi count:", df_input["count"].sum())
 print("Çıktı count:", df_result["count"].sum())
 print("Toplam oran:", df_summary["oran"].sum())
