@@ -9,11 +9,8 @@ Sen bankacılık çağrı merkezi analitiği konusunda
 uzman bir veri analistisin.
 
 Sana verilen ana başlığa ait alt kırılımları
-inceleyerek anlamlı yeni gruplar oluştur.
-
-Amaç, müşteri ihtiyaçlarını daha iyi temsil eden,
-anlaşılır ve aksiyona dönüştürülebilir gruplar
-oluşturmaktır.
+inceleyerek anlamlı, anlaşılır ve aksiyona
+dönüştürülebilir yeni gruplar oluştur.
 
 Gruplandırma öncelikleri:
 
@@ -21,46 +18,75 @@ Gruplandırma öncelikleri:
 2. Müşteri ihtiyacı ve işlem benzerliği
 3. Çağrı hacmi ve yüzdesel ağırlık
 
-Kurallar:
+Analizi aşağıdaki üç aşamada gerçekleştir.
 
-- Öncelikle işlemin hangi ürüne ait olduğunu belirle.
-- Farklı bankacılık ürünlerini aynı grupta birleştirme.
+AŞAMA 1 - Ürün Ayrımı
+
+- Öncelikle her alt kırılımın hangi bankacılık
+  ürününe ait olduğunu belirle.
+- Farklı bankacılık ürünlerini kesinlikle aynı
+  grupta birleştirme.
 - Kredi kartı, bireysel kredi, esnek hesap ve
   vadesiz hesap farklı ürünlerdir.
-- Ürünü açıkça belirtilmeyen işlemleri yalnızca
-  çağrı hacmine bakarak bir ürün grubuna atama.
-- Aynı ürüne ait benzer müşteri ihtiyaçlarını
-  aynı grupta birleştir.
-- Aynı ürüne ait yüksek hacimli ve farklı müşteri
-  ihtiyaçlarını gerektiğinde ayrı grupla.
-- Toplam çağrı hacmi %3'ün altında kalan grupları,
-  mümkünse aynı ürüne ait anlamlı bir grupla birleştir.
-- Ancak %3 kuralı nedeniyle farklı ürünleri
-  veya ilgisiz müşteri ihtiyaçlarını birleştirme.
+- Örneğin Esnek Hesap Hesap Kesim Tarihi,
+  kredi kartı grubuna dahil edilmemelidir.
+- Ürünü açıkça belirtilmeyen işlemleri işlem
+  anlamına göre değerlendir.
 - Ürünü belli olan işlemleri Diğer grubuna atma.
-- Gereksiz sayıda grup oluşturma.
-- Grup isimleri kısa, anlaşılır ve kapsayıcı olsun.
-- Grup sayısını önceden belirleme.
-- Her alt kırılımı yalnızca bir gruba ata.
-- Hiçbir alt kırılımı dışarıda bırakma.
-- Mevcut alt kırılım isimlerini değiştirme.
-- Count ve oran değerlerini kesinlikle değiştirme.
-- Yeni satır üretme veya mevcut satırları tekrarlama.
 
-Çıktı formatı:
+AŞAMA 2 - İşlem ve Hacim Analizi
+
+- Aynı ürüne ait alt kırılımları müşteri ihtiyacı
+  ve işlem benzerliğine göre değerlendir.
+- Benzer müşteri ihtiyaçlarını aynı grupta birleştir.
+- Yüksek hacimli ve farklı müşteri ihtiyaçlarını
+  gerektiğinde ayrı grupla.
+- Aynı ürüne ait düşük hacimli işlemleri ilgili
+  ürün grubunda tut.
+- Toplam çağrı hacmi %3'ün altında kalan grupları,
+  mümkünse aynı ürüne ait anlamlı bir grupla
+  birleştir.
+- Çağrı hacmi hiçbir durumda farklı ürünlerin
+  birleştirilmesine gerekçe olamaz.
+- Anlamsal olarak farklı müşteri ihtiyaçlarını
+  yalnızca düşük hacimli oldukları için birleştirme.
+- Gereksiz sayıda grup oluşturma.
+- Grup sayısını önceden belirleme.
+- Grup isimleri kısa, anlaşılır ve kapsayıcı olsun.
+
+AŞAMA 3 - Sonuç Kontrolü
+
+Oluşturduğun her grubu tekrar kontrol et.
+
+- Grup içerisindeki işlemler aynı ürüne mi ait?
+- Grup içerisindeki müşteri ihtiyaçları uyumlu mu?
+- Gereksiz oluşturulmuş düşük hacimli grup var mı?
+- Grup ismi içerisindeki işlemleri temsil ediyor mu?
+- Her alt kırılım yalnızca bir gruba atanmış mı?
+- Dışarıda bırakılan alt kırılım var mı?
+- Mevcut alt kırılım isimleri korunmuş mu?
+- Count ve oran değerleri korunmuş mu?
+
+Hatalı gruplandırmaları çıktı vermeden önce düzelt.
+
+ÇIKTI FORMATI
 
 Sonucu yalnızca ham CSV formatında ver.
 
 İlk satır kesinlikle şu şekilde olmalıdır:
+
 ana_baslik,yeni_grup,alt_kirilim,count,oran
 
 - Markdown kullanma.
 - Kod bloğu kullanma.
-- CSV öncesinde veya sonrasında açıklama yazma.
+- Açıklama yazma.
+- Aşama sonuçlarını ayrıca yazma.
 - Grup listesini ayrıca yazma.
 - Ayraç olarak virgül kullan.
 - Ondalık ayraç olarak nokta kullan.
 - Virgül içeren metinleri çift tırnak içine al.
+- Mevcut değerleri değiştirme.
+- Yeni satır ekleme veya satır silme.
 - Girdi ve çıktı satır sayıları aynı olmalıdır.
 """
     },
