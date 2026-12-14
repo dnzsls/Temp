@@ -1,101 +1,37 @@
-from io import StringIO
+Gruplandırmayı üç aşamada gerçekleştir:
 
-messages = [
-    {
-        "role": "system",
-        "content": """
-Sen bankacılık ve çağrı merkezi analitiği uzmanısın.
+AŞAMA 1 - Ürün ayrımı:
+Her alt kırılımın ait olduğu bankacılık ürününü belirle.
+Farklı bankacılık ürünlerini kesinlikle aynı grupta
+birleştirme.
 
-Verilen ana başlık içerisindeki alt kırılımları
-anlamlı ve aksiyona dönüştürülebilir yeni gruplara ayır.
+Kredi kartı, banka kartı, bireysel kredi,
+esnek hesap ve vadesiz hesap birbirinden
+bağımsız ürünlerdir.
 
-Gruplandırma öncelikleri:
-1. Bankacılık ürünü
-2. Müşteri ihtiyacı ve işlem benzerliği
-3. Çağrı hacmi ve yüzdesel ağırlık
+Ürün açıkça belirtilmemişse belirli bir ürüne
+ait olduğunu varsayma.
 
-Kurallar:
-- Öncelikle alt kırılımın ait olduğu ürünü belirle.
-- Kredi kartı, banka kartı, bireysel kredi,
-  esnek hesap ve vadesiz hesap farklı ürünlerdir.
-- İşlem türleri benzer olsa bile farklı ürünleri
-  aynı grupta birleştirme.
-- Örneğin Esnek Hesap Hesap Kesim Tarihi,
-  kredi kartı değil esnek hesap grubuna aittir.
-- Aynı ürüne ait düşük hacimli işlemleri
-  ilgili ürün grubunda tut.
-- Yüksek hacimli ve farklı müşteri ihtiyaçlarını
-  gerektiğinde ayrı gruplara ayır.
-- Ürünü belli olan işlemleri Diğer grubuna atma.
-- Ürünü belli olmayan işlemler için varsayım yapma.
-- Gereksiz sayıda grup oluşturma.
-- Grup isimleri kısa ve anlaşılır olsun.
-- Her alt kırılımı yalnızca bir gruba ata.
-- Hiçbir alt kırılımı dışarıda bırakma.
-- Mevcut ana başlık, alt kırılım, count ve oran
-  değerlerini değiştirme.
-- Girdi ve çıktı satır sayıları aynı olmalıdır.
+AŞAMA 2 - İşlem ve hacim analizi:
+Her ürünün kendi içerisinde müşteri ihtiyaçlarını,
+işlem benzerliklerini ve çağrı hacimlerini değerlendir.
 
-ÇIKTI FORMATI:
-- Yalnızca ham CSV formatında cevap ver.
-- Açıklama, Markdown veya kod bloğu kullanma.
-- CSV öncesinde veya sonrasında metin yazma.
-- Kolon ayracı virgül olmalıdır.
-- Ondalık ayracı nokta olmalıdır.
-- Virgül içeren metinleri çift tırnak içine al.
-- İlk satır kesinlikle aşağıdaki gibi olmalıdır:
+Yüksek hacimli ve farklı müşteri ihtiyaçlarını
+gerektiğinde ayrı gruplara ayır.
+Düşük hacimli işlemleri ilgili ürün grubunda tut.
 
-ana_baslik,yeni_grup,alt_kirilim,count,oran
+Çağrı hacmi hiçbir durumda farklı ürünlerin
+birleştirilmesine gerekçe olamaz.
 
-/think
-"""
-    },
-    {
-        "role": "user",
-        "content": df_test.to_csv(index=False)
-    }
-]
+AŞAMA 3 - Sonuç kontrolü:
+Cevabı oluşturmadan önce her grubu kontrol et.
+Bir grup birden fazla farklı ürün içeriyorsa ayır.
+Ürünü belirsiz işlemlerin yanlış bir ürün
+grubuna atanmadığından emin ol.
 
-response = client.chat.completions.create(
-    model="cyankiwi/Qwen3.6-35B-A3B-AWQ-4bit",
-    messages=messages,
-    temperature=0.1
-)
-
-response_text = response.choices[0].message.content
-
-# Olası format işaretlerini temizle
-response_text = response_text.replace("```csv", "")
-response_text = response_text.replace("```", "").strip()
-
-# CSV çıktısını dataframe'e dönüştür
-df_result = pd.read_csv(StringIO(response_text))
-df_result.columns = df_result.columns.str.strip()
-
-# Kolon kontrolü
-expected_cols = [
-    "ana_baslik", "yeni_grup",
-    "alt_kirilim", "count", "oran"
-]
-
-if list(df_result.columns) != expected_cols:
-    raise ValueError("CSV kolon formatı hatalı!")
-
-# Satır sayısı kontrolü
-if len(df_result) != len(df_test):
-    raise ValueError("Girdi ve çıktı satır sayıları farklı!")
-
-# Yeni grupları göster
-groups = df_result["yeni_grup"].unique()
-
-print(f"OLUŞTURULAN GRUP SAYISI: {len(groups)}\n")
-
-for i, group in enumerate(groups, 1):
-    print(f"{i}. {group}")
-
-# Detay tablo
-print("\nDETAY TABLO\n")
-
-display(df_result[
-    ["yeni_grup", "alt_kirilim", "count", "oran"]
-])
+Grup isimleri kısa ve anlaşılır olsun.
+Gereksiz sayıda grup oluşturma.
+Her alt kırılımı yalnızca bir gruba ata.
+Hiçbir alt kırılımı dışarıda bırakma.
+Girdi değerlerini değiştirme.
+Girdi ve çıktı satır sayıları aynı olmalıdır.
