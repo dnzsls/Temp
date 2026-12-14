@@ -1,10 +1,10 @@
-Model-2 · df_off_gecmis — geçmiş izin talebi										
-Aynı güne iki off_t talebi çakışırsa geçmişte AZ isteyen öne geçer (H7B). Tablo yoksa herkes eşit.										
-YENİ istenen: tablo 'off_gecmis' · gönderen: IT · 1 satır = agent (sağdaki mavi başlıklı kolonlar)										
+Model-2 · df_mesai_saat — yıllık fazla mesai saati										
+YILLIK_MESAI['enabled']=False iken okunur ama kullanılmaz (bugün KAPALI).										
+YENİ istenen: tablo 'mesai_saat' · gönderen: IT · 1 satır = agent (sağdaki mavi başlıklı kolonlar)										
 										
 Kolon	Açıklama / değerler	Veri türü	Örnek değer · nasıl yazılmalı	Dikkat edilmesi gerekenler	Nerede kullanılıyor (model · hücre)	YENİ kolon	YENİ veri türü	YENİ örnek	YENİ kural / açıklama	Kod değişikliği
-agent_user_code	Agent kimliği	metin	'U111111'  · büyük/küçük FARK EDER	—	Model-2 · H7B, H29	agent_user_code	VARCHAR	U111111	—	Hayır
-izin_talep_gun_sayisi	Geçmişte talep edilen izin günü (kümüle)	tam sayı	6	—	Model-2 · H7B	izin_talep_gun_sayisi	INTEGER	6	Geçmişte talep edilen izin günü (kümüle)	Hayır
-kidem_ay	Kıdem (ay)	ondalık	9.83  · ondalık NOKTA	Oran = talep ÷ max(kıdem, 6). Boşsa df_kidem'e düşer.	Model-2 · H7B	GÖNDERİLMEZ	—	—	→ agent.kidem_ay	Evet
-off_kidem_ratio	talep ÷ kıdem (SQL'de hesaplı)	ondalık	0.61  · ondalık NOKTA	Yalnız yedek: talep/kıdem yoksa kullanılır.	Model-2 · H7B	GÖNDERİLMEZ	—	—	→ kod talep ÷ kıdemden hesaplıyor	Evet
+agent_user_code	Agent kimliği	metin	'U111111'  · büyük/küçük FARK EDER	Tabloda olmayan agent 0 saat sayılır (bilinmeyen_mesai_yazilir=True).	Model-2 · H20F, H29	agent_user_code	VARCHAR	U111111	—	Hayır
+mesai_saat	Bu aydan ÖNCE yıl içinde kullanılan fazla mesai saati	ondalık	112.5  · ondalık NOKTA	≥ 250 saat → o aya mesai yazılmaz (yasal tavan 270).	Model-2 · H20F, H29	mesai_saat	NUMBER	112.5	Bu aydan ÖNCE yıl içinde kullanılan fazla mesai saati	Hayır
+										
+										
 										
