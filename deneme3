@@ -16,6 +16,13 @@ Sana verilen ana başlığa ait alt kırılımları
 inceleyerek anlamlı, anlaşılır ve aksiyona
 dönüştürülebilir yeni gruplar oluştur.
 
+TANIMLAR
+
+- "Hesap" kelimesi ürün belirtilmeden geçiyorsa
+  (hesap bakiye, hesap hareketleri gibi) Vadesiz Hesap kabul et.
+- Ek kart, hesap kesim tarihi, dönem borcu, ekstre ve
+  hesap özeti ifadeleri Kredi Kartı ürünüdür.
+
 Gruplandırmayı üç aşamada gerçekleştir:
 
 AŞAMA 1 - Ürün Ayrımı
@@ -26,30 +33,21 @@ AŞAMA 1 - Ürün Ayrımı
 - Kredi kartı, banka kartı, bireysel kredi,
   esnek hesap ve vadesiz hesap birbirinden
   bağımsız ürünlerdir.
-- Ürün açıkça belirtilmemişse belirli bir ürüne
-  ait olduğunu varsayma.
 
 AŞAMA 2 - İşlem ve Hacim Analizi
 
-- Her ürünün kendi içerisinde müşteri ihtiyaçlarını,
-  işlem benzerliklerini ve çağrı hacimlerini değerlendir.
-- Yüksek hacimli ve farklı müşteri ihtiyaçlarını
-  gerektiğinde ayrı gruplara ayır.
-- Düşük hacimli işlemleri ilgili ürün grubunda tut.
+- Kredi Kartı ve Vadesiz Hesap en fazla 2'şer gruba ayrılabilir.
+- Diğer her ürün tek bir grupta toplanmalıdır.
+- Düşük hacimli işlemleri ilgili ürünün grubuna ekle,
+  tek başına grup yapma.
 - Çağrı hacmi hiçbir durumda farklı ürünlerin
   birleştirilmesine gerekçe olamaz.
-- 4-7 arasında grup oluşturmayı hedefle.
-- Ürün ayrımını korumak için gerekirse bu aralığın
-  dışına çıkabilirsin.
 
 AŞAMA 3 - Sonuç Kontrolü
 
 - Cevabı oluşturmadan önce her grubu kontrol et.
 - Bir grup birden fazla farklı ürün içeriyorsa ayır.
-- Ürünü belirsiz işlemlerin yanlış bir ürün
-  grubuna atanmadığından emin ol.
-- Grup isimleri kısa ve anlaşılır olsun.
-- Gereksiz sayıda grup oluşturma.
+- Grup isimleri kısa, anlaşılır ve ürün adıyla başlasın.
 - Her ID'yi yalnızca bir gruba ata.
 - Hiçbir ID'yi dışarıda bırakma.
 
@@ -61,15 +59,12 @@ Sonucu yalnızca ham CSV formatında ver.
 id,yeni_grup
 
 - Yalnızca id ve yeni_grup kolonlarını döndür.
+- Girdideki her ID için bir satır yaz ve girdideki sırayı koru.
 - ID değerlerini değiştirme.
 - Aynı gruba ait satırlarda grup ismini birebir
   aynı şekilde yaz.
-- Markdown veya kod bloğu kullanma.
-- Açıklama yazma.
-- Virgül içeren grup isimlerini çift tırnak içine al.
-- Girdi ve çıktı satır sayıları aynı olmalıdır.
-
-/think
+- Grup isimlerinde virgül kullanma.
+- Markdown, kod bloğu veya açıklama yazma.
 """
     },
     {
@@ -84,16 +79,23 @@ id,yeni_grup
 response = client.chat.completions.create(
     model="cyankiwi/Qwen3.6-35B-A3B-AWQ-4bit",
     messages=messages,
-    temperature=0
+    temperature=0,
+    # YENİ: Düşünme modu kapalı (basit iş, tutarlı sonuç)
+    extra_body={"chat_template_kwargs": {"enable_thinking": False}}
 )
 
 response_text = response.choices[0].message.content
+finish_reason = response.choices[0].finish_reason
 
-# Modelin tamamlanma durumunu göster
-print("Finish reason:", response.choices[0].finish_reason)
+print("Finish reason:", finish_reason)
 
 if not response_text:
     raise ValueError("Model boş cevap döndürdü!")
+
+# YENİ: Cevap yarıda kesildiyse devam etme
+if finish_reason != "stop":
+    print(response_text[-500:])
+    raise ValueError("Model cevabı tamamlamadı, çıktı yarım!")
 
 # CSV temizleme
 response_clean = (
@@ -144,35 +146,18 @@ print("Eksik ID sayısı:", len(missing_ids))
 print("Fazla ID sayısı:", len(extra_ids))
 print("Tekrarlanan ID sayısı:", duplicate_ids["id"].nunique())
 
-# Eksik ID'leri göster
 if missing_ids:
     print("\nEKSİK ID'LER:", missing_ids)
+    display(df_input[df_input["id"].isin(missing_ids)])
 
-    display(
-        df_input[
-            df_input["id"].isin(missing_ids)
-        ]
-    )
-
-# Fazla ID'leri göster
 if extra_ids:
     print("\nFAZLA ID'LER:", extra_ids)
+    display(df_mapping[df_mapping["id"].isin(extra_ids)])
 
-    display(
-        df_mapping[
-            df_mapping["id"].isin(extra_ids)
-        ]
-    )
-
-# Tekrarlanan ID'leri göster
 if not duplicate_ids.empty:
     print("\nTEKRARLANAN ID'LER")
+    display(duplicate_ids.sort_values("id"))
 
-    display(
-        duplicate_ids.sort_values("id")
-    )
-
-# Hatalı ID varsa işlemi durdur
 if missing_ids or extra_ids or not duplicate_ids.empty:
     raise ValueError("ID eşleştirme hatası!")
 
@@ -207,14 +192,10 @@ df_summary = df_summary.sort_values(
     "count", ascending=False
 ).reset_index(drop=True)
 
-# Özet tablo
 print("\nOLUŞTURULAN GRUP SAYISI:", len(df_summary))
-
 display(df_summary)
 
-# Detay tablo
 print("\nDETAY TABLO")
-
 display(
     df_result[
         ["yeni_grup", "alt_kirilim", "count", "oran"]
