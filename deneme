@@ -1,10 +1,10 @@
-Model-2 · df_mesai_saat — yıllık fazla mesai saati										
-YILLIK_MESAI['enabled']=False iken okunur ama kullanılmaz (bugün KAPALI).										
-YENİ istenen: tablo 'mesai_saat' · gönderen: IT · 1 satır = agent (sağdaki mavi başlıklı kolonlar)										
+Model-2 · df_gecmis_kisi — KİŞİ geçmiş vardiya										
+Gece hep aynı kişiye düşmesin diye (H19G). Yalnız hafta içi, aynı yıl, planlanan aydan ÖNCEKİ aylar.										
+YENİ istenen: tablo 'gecmis_kisi' · gönderen: IT · 1 satır = agent × vardiya · yalnız hafta içi, aynı yıl, planlanan aydan önceki aylar (sağdaki mavi başlıklı kolonlar)										
 										
 Kolon	Açıklama / değerler	Veri türü	Örnek değer · nasıl yazılmalı	Dikkat edilmesi gerekenler	Nerede kullanılıyor (model · hücre)	YENİ kolon	YENİ veri türü	YENİ örnek	YENİ kural / açıklama	Kod değişikliği
-agent_user_code	Agent kimliği	metin	'U111111'  · büyük/küçük FARK EDER	Tabloda olmayan agent 0 saat sayılır (bilinmeyen_mesai_yazilir=True).	Model-2 · H20F, H29	agent_user_code	VARCHAR	U111111	—	Hayır
-mesai_saat	Bu aydan ÖNCE yıl içinde kullanılan fazla mesai saati	ondalık	112.5  · ondalık NOKTA	≥ 250 saat → o aya mesai yazılmaz (yasal tavan 270).	Model-2 · H20F, H29	mesai_saat	NUMBER	112.5	Bu aydan ÖNCE yıl içinde kullanılan fazla mesai saati	Hayır
-										
-										
-										
+yil	Yıl	tam sayı	2026	—	Model-2 · H19G	yil	INTEGER	2026	—	Hayır
+rapor_ay_bas	Hangi ayın planı için hazırlandı (AY NUMARASI)	tam sayı	12  · ay numarası (tarih DEĞİL)	Planlanan ayla eşleşen satırlar alınır (Aralık planı → 12); yoksa en büyük ay kullanılır (uyarı basar). İçindeki geçmiş = o aydan ÖNCEKİ aylar.	Model-2 · H19G	rapor_ay_bas	INTEGER	12	Planlanan ayın NUMARASI (tarih değil)	Hayır
+agent_user_code	Agent kimliği	metin	'U111111'  · büyük/küçük FARK EDER	Geçmişi olmayan kişi cezasız.	Model-2 · H19G, H29	agent_user_code	VARCHAR	U111111	—	Hayır
+shift_adj	Vardiya	metin	'00:00-08:00'  · ilk 5 karakter '00:00' ya da '24:00' → gece	00:00 başlayan = gece.	Model-2 · H19G	vardiya	VARCHAR	00:00-08:00	—	Evet
+total_gun_sayisi	Gün sayısı	tam sayı	6	—	Model-2 · H19G	total_gun_sayisi	INTEGER	6	—	Hayır
