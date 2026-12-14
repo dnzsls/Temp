@@ -1,10 +1,10 @@
-Model-2 · df_gecmis_kisi — KİŞİ geçmiş vardiya										
-Gece hep aynı kişiye düşmesin diye (H19G). Yalnız hafta içi, aynı yıl, planlanan aydan ÖNCEKİ aylar.										
-YENİ istenen: tablo 'gecmis_kisi' · gönderen: IT · 1 satır = agent × vardiya · yalnız hafta içi, aynı yıl, planlanan aydan önceki aylar (sağdaki mavi başlıklı kolonlar)										
+Model-2 · df_kidem — kıdem										
+Bugün: kıdem < 6 ay → gece (00:00) yasak. Kıdemi bilinmeyen de kıdemsiz sayılır (BILINMEYEN_KIDEMSIZ=True).										
+YENİ istenen: tablo KALKAR → kidem_ay 'agent' tablosuna kolon olur										
 										
 Kolon	Açıklama / değerler	Veri türü	Örnek değer · nasıl yazılmalı	Dikkat edilmesi gerekenler	Nerede kullanılıyor (model · hücre)	YENİ kolon	YENİ veri türü	YENİ örnek	YENİ kural / açıklama	Kod değişikliği
-yil	Yıl	tam sayı	2026	—	Model-2 · H19G	yil	INTEGER	2026	—	Hayır
-rapor_ay_bas	Hangi ayın planı için hazırlandı (AY NUMARASI)	tam sayı	12  · ay numarası (tarih DEĞİL)	Planlanan ayla eşleşen satırlar alınır (Aralık planı → 12); yoksa en büyük ay kullanılır (uyarı basar). İçindeki geçmiş = o aydan ÖNCEKİ aylar.	Model-2 · H19G	rapor_ay_bas	INTEGER	12	Planlanan ayın NUMARASI (tarih değil)	Hayır
-agent_user_code	Agent kimliği	metin	'U111111'  · büyük/küçük FARK EDER	Geçmişi olmayan kişi cezasız.	Model-2 · H19G, H29	agent_user_code	VARCHAR	U111111	—	Hayır
-shift_adj	Vardiya	metin	'00:00-08:00'  · ilk 5 karakter '00:00' ya da '24:00' → gece	00:00 başlayan = gece.	Model-2 · H19G	vardiya	VARCHAR	00:00-08:00	—	Evet
-total_gun_sayisi	Gün sayısı	tam sayı	6	—	Model-2 · H19G	total_gun_sayisi	INTEGER	6	—	Hayır
+agent_user_code	Agent kimliği	metin	'U111111'  · büyük/küçük FARK EDER	—	Model-2 · H14B, H7B, H19F, H29	agent.agent_user_code	VARCHAR	U111111	Tekil	Evet
+kidem_ay	Kıdem (ay, ondalıklı; ör. 9.83)	ondalık	9.83  · ondalık NOKTA; '9,83' okunamaz → kıdem bilinmiyor → GECE YASAK	Tek ölçü bu kolon; kidem_yil ve job_start_date OKUNMUYOR.	Model-2 · H14B, H7B (yedek), H19F, H29	agent.kidem_ay	NUMBER	9.83	Kıdem, ay (ondalık)	Evet
+↳ YENİ	Gece yasağı gece_calisamaz_flg'ye (df_agents) taşınır	—		df_kidem yalnız off talebi önceliğinde (H7B) YEDEK kıdem olarak kalır.	Model-2 · H7B					
+										
+										
