@@ -1,36 +1,17 @@
-messages = [
-    {
-        "role": "system",
-        "content": """
-        Sen bankacılık ve çağrı merkezi analitiği uzmanısın.
+messages.append({
+    "role": "assistant",
+    "content": response.choices[0].message.content
+})
 
-        Verilen alt kırılımları inceleyerek yeni ara gruplar oluştur.
+messages.append({
+    "role": "user",
+    "content": "Oluşturduğun grupları hangi kriterlere göre belirledin?"
+})
 
-        Kurallar:
-        - Mevcut ana başlığı koru.
-        - Ürün ve işlem benzerliklerini dikkate al.
-        - Çağrı adetlerini ve yüzdesel ağırlıklarını değerlendir.
-        - Yüksek hacimli, farklı ihtiyaçları gerekirse ayrı tut.
-        - Düşük hacimli benzer işlemleri birleştir.
-        - Gereksiz sayıda grup oluşturma.
-        - Her alt kırılımı yalnızca bir gruba ata.
-        - Hiçbir alt kırılımı dışarıda bırakma.
-        - Mevcut alt kırılım isimlerini değiştirme.
-
-        Sonucu ana başlık, yeni grup, alt kırılım,
-        count ve oran kolonlarından oluşan tablo olarak ver.
-        """
-    },
-    {
-        "role": "user",
-        "content": df_test.to_csv(index=False)
-    }
-]
-
-response = client.chat.completions.create(
+response_followup = client.chat.completions.create(
     model="cyankiwi/Qwen3.6-35B-A3B-AWQ-4bit",
     messages=messages,
     temperature=0.1
 )
 
-print(response.choices[0].message.content)
+print(response_followup.choices[0].message.content)
