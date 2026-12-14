@@ -1,7 +1,6 @@
 import pandas as pd
 from io import StringIO
 
-# Her alt kırılıma benzersiz ID ver
 df_input = df_test.copy().reset_index(drop=True)
 df_input["id"] = df_input.index + 1
 
@@ -16,90 +15,48 @@ Sana verilen ana başlığa ait alt kırılımları
 inceleyerek anlamlı, anlaşılır ve aksiyona
 dönüştürülebilir yeni gruplar oluştur.
 
-Amaç, müşteri ihtiyaçlarını temsil eden dengeli
-bir gruplandırma oluşturmaktır.
-
-Gruplandırma öncelikleri:
-
-1. Ürün ayrımı
-2. Müşteri ihtiyacı ve işlem benzerliği
-3. Çağrı hacmi ve yüzdesel ağırlık
+Gruplandırmayı üç aşamada gerçekleştir:
 
 AŞAMA 1 - Ürün Ayrımı
 
-- Her alt kırılımın hangi bankacılık ürününe
-  ait olduğunu belirle.
-- Tespit edilen her farklı ürün için başlangıçta
-  bağımsız bir ana grup oluştur.
+- Her alt kırılımın ait olduğu bankacılık ürününü belirle.
+- Farklı bankacılık ürünlerini kesinlikle aynı
+  grupta birleştirme.
 - Kredi kartı, banka kartı, bireysel kredi,
-  esnek hesap ve vadesiz hesap farklı ürünlerdir.
-- Farklı ürünleri çağrı hacimleri ne olursa olsun
-  aynı grupta birleştirme.
-- Ürünü açıkça belirtilmeyen işlemleri belirli
-  bir ürüne aitmiş gibi varsayma.
-- Ürünü belli olan işlemleri Diğer grubuna atma.
+  esnek hesap ve vadesiz hesap birbirinden
+  bağımsız ürünlerdir.
+- Ürün açıkça belirtilmemişse belirli bir ürüne
+  ait olduğunu varsayma.
 
 AŞAMA 2 - İşlem ve Hacim Analizi
 
-- Her ürün grubunu kendi içerisinde değerlendir.
-- Başlangıçta aynı ürüne ait işlemleri tek bir
-  ana grup altında tutmayı esas al.
-- Bir ürün grubunu birden fazla gruba ayırmak
-  için aşağıdaki iki koşulu birlikte değerlendir:
-
-  1. İşlemler belirgin şekilde farklı müşteri
-     ihtiyaçlarını temsil ediyor mu?
-
-  2. İşlemlerin çağrı hacmi bağımsız bir grup
-     oluşturmayı anlamlı kılıyor mu?
-
-- Her iki koşul da sağlanıyorsa ayrı grup oluştur.
-- Benzer müşteri ihtiyaçlarını temsil eden
-  işlemleri hacimleri yüksek olsa bile birleştir.
-- Düşük hacimli işlemler için aynı ürün içerisinde
-  anlamlı bir üst grup varsa bu grubu kullan.
-- Her işlem türü için ayrı grup oluşturma.
-- Birbirinden farklı aksiyon gerektiren önemli
-  müşteri ihtiyaçlarını tek gruba sıkıştırma.
+- Her ürünün kendi içerisinde müşteri ihtiyaçlarını,
+  işlem benzerliklerini ve çağrı hacimlerini değerlendir.
+- Yüksek hacimli ve farklı müşteri ihtiyaçlarını
+  gerektiğinde ayrı gruplara ayır.
+- Düşük hacimli işlemleri ilgili ürün grubunda tut.
 - Çağrı hacmi hiçbir durumda farklı ürünlerin
   birleştirilmesine gerekçe olamaz.
-- Grup isimleri kısa, anlaşılır ve kapsayıcı olsun.
+- 4-7 arasında grup oluşturmayı hedefle.
+- Ürün ayrımını korumak için gerekirse bu aralığın
+  dışına çıkabilirsin.
 
 AŞAMA 3 - Sonuç Kontrolü
 
-Oluşturulan grupları aşağıdaki kriterlere göre
-yeniden değerlendir:
-
-- Bir grup farklı bankacılık ürünleri içeriyor mu?
-  İçeriyorsa ürün bazında ayır.
-
-- Aynı ürüne ait, benzer müşteri ihtiyaçlarını
-  temsil eden birden fazla grup var mı?
-  Varsa birleştir.
-
-- Düşük hacimli bir grup aynı ürüne ait başka
-  bir grup içerisinde anlamlı şekilde temsil
-  edilebilir mi?
-  Edilebiliyorsa birleştir.
-
-- Yüksek hacimli bir grup birbirinden belirgin
-  şekilde farklı müşteri ihtiyaçları içeriyor mu?
-  İçeriyorsa ayrı grup oluşturmayı değerlendir.
-
-- Grup isimleri içerisindeki işlemleri temsil
-  ediyor mu?
-
-- Her ID yalnızca bir gruba atanmış mı?
-
-- Dışarıda bırakılan veya tekrarlanan ID var mı?
-
-Hatalı gruplandırmaları çıktı vermeden önce düzelt.
+- Cevabı oluşturmadan önce her grubu kontrol et.
+- Bir grup birden fazla farklı ürün içeriyorsa ayır.
+- Ürünü belirsiz işlemlerin yanlış bir ürün
+  grubuna atanmadığından emin ol.
+- Grup isimleri kısa ve anlaşılır olsun.
+- Gereksiz sayıda grup oluşturma.
+- Her ID'yi yalnızca bir gruba ata.
+- Hiçbir ID'yi dışarıda bırakma.
 
 ÇIKTI FORMATI
 
 Sonucu yalnızca ham CSV formatında ver.
 
-İlk satır kesinlikle şu şekilde olmalıdır:
+İlk satır:
 id,yeni_grup
 
 - Yalnızca id ve yeni_grup kolonlarını döndür.
@@ -126,7 +83,7 @@ id,yeni_grup
 response = client.chat.completions.create(
     model="cyankiwi/Qwen3.6-35B-A3B-AWQ-4bit",
     messages=messages,
-    temperature=0.1
+    temperature=0
 )
 
 response_text = response.choices[0].message.content
@@ -167,7 +124,7 @@ df_result = df_input.merge(
     validate="one_to_one"
 )
 
-# Grup bazında özet tablo
+# Grup bazında özet
 df_summary = df_result.groupby(
     "yeni_grup", as_index=False
 )["count"].sum()
