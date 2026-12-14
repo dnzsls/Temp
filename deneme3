@@ -1,21 +1,79 @@
-df_summary = df_result.groupby(
-    "yeni_grup", as_index=False
-)["count"].sum()
+import pandas as pd
+from io import StringIO
 
-df_summary["oran"] = (
-    df_summary["count"] / df_test["count"].sum() * 100
-).round(2)
+messages = [
+    {
+        "role": "system",
+        "content": """
+Sen bankacılık çağrı merkezi analitiği konusunda
+uzman bir veri analistisin.
 
-df_summary = df_summary.sort_values(
-    "count", ascending=False
-).reset_index(drop=True)
+Sana verilen ana başlığa ait alt kırılımları
+inceleyerek anlamlı yeni gruplar oluştur.
 
-print("OLUŞTURULAN GRUP SAYISI:", len(df_summary))
+Amaç, müşteri ihtiyaçlarını daha iyi temsil eden,
+anlaşılır ve aksiyona dönüştürülebilir gruplar
+oluşturmaktır.
 
-display(df_summary)
+Gruplandırma öncelikleri:
 
-print("DETAY TABLO")
+1. Ürün benzerliği
+2. Müşteri ihtiyacı ve işlem benzerliği
+3. Çağrı hacmi ve yüzdesel ağırlık
 
-display(df_result[
-    ["yeni_grup", "alt_kirilim", "count", "oran"]
-])
+Kurallar:
+
+- Öncelikle işlemin hangi ürüne ait olduğunu belirle.
+- Farklı bankacılık ürünlerini aynı grupta birleştirme.
+- Kredi kartı, bireysel kredi, esnek hesap ve
+  vadesiz hesap farklı ürünlerdir.
+- Ürünü açıkça belirtilmeyen işlemleri yalnızca
+  çağrı hacmine bakarak bir ürün grubuna atama.
+- Aynı ürüne ait benzer müşteri ihtiyaçlarını
+  aynı grupta birleştir.
+- Aynı ürüne ait yüksek hacimli ve farklı müşteri
+  ihtiyaçlarını gerektiğinde ayrı grupla.
+- Toplam çağrı hacmi %3'ün altında kalan grupları,
+  mümkünse aynı ürüne ait anlamlı bir grupla birleştir.
+- Ancak %3 kuralı nedeniyle farklı ürünleri
+  veya ilgisiz müşteri ihtiyaçlarını birleştirme.
+- Ürünü belli olan işlemleri Diğer grubuna atma.
+- Gereksiz sayıda grup oluşturma.
+- Grup isimleri kısa, anlaşılır ve kapsayıcı olsun.
+- Grup sayısını önceden belirleme.
+- Her alt kırılımı yalnızca bir gruba ata.
+- Hiçbir alt kırılımı dışarıda bırakma.
+- Mevcut alt kırılım isimlerini değiştirme.
+- Count ve oran değerlerini kesinlikle değiştirme.
+- Yeni satır üretme veya mevcut satırları tekrarlama.
+
+Çıktı formatı:
+
+Sonucu yalnızca ham CSV formatında ver.
+
+İlk satır kesinlikle şu şekilde olmalıdır:
+ana_baslik,yeni_grup,alt_kirilim,count,oran
+
+- Markdown kullanma.
+- Kod bloğu kullanma.
+- CSV öncesinde veya sonrasında açıklama yazma.
+- Grup listesini ayrıca yazma.
+- Ayraç olarak virgül kullan.
+- Ondalık ayraç olarak nokta kullan.
+- Virgül içeren metinleri çift tırnak içine al.
+- Girdi ve çıktı satır sayıları aynı olmalıdır.
+"""
+    },
+    {
+        "role": "user",
+        "content": df_test.to_csv(index=False)
+    }
+]
+
+response = client.chat.completions.create(
+    model="cyankiwi/Qwen3.6-35B-A3B-AWQ-4bit",
+    messages=messages,
+    temperature=0.1
+)
+
+response_text = response.choices[0].message.content
