@@ -1,6 +1,7 @@
 import pandas as pd
 from io import StringIO
 
+# Her alt kırılıma benzersiz ID ver
 df_input = df_test.copy().reset_index(drop=True)
 df_input["id"] = df_input.index + 1
 
@@ -88,6 +89,12 @@ response = client.chat.completions.create(
 
 response_text = response.choices[0].message.content
 
+# Modelin tamamlanma durumunu göster
+print("Finish reason:", response.choices[0].finish_reason)
+
+if not response_text:
+    raise ValueError("Model boş cevap döndürdü!")
+
 # CSV temizleme
 response_clean = (
     response_text
@@ -101,11 +108,73 @@ df_mapping.columns = df_mapping.columns.str.strip()
 
 # Kolon kontrolü
 if list(df_mapping.columns) != ["id", "yeni_grup"]:
+    print("Gelen kolonlar:", df_mapping.columns.tolist())
+    print(response_clean)
     raise ValueError("CSV kolon formatı hatalı!")
 
-# ID kontrolü
-if sorted(df_mapping["id"]) != sorted(df_input["id"]):
-    raise ValueError("Eksik, fazla veya tekrarlanan ID var!")
+# ID veri tipi kontrolü
+numeric_ids = pd.to_numeric(
+    df_mapping["id"], errors="coerce"
+)
+
+invalid_ids = numeric_ids.isna() | (numeric_ids % 1 != 0)
+
+if invalid_ids.any():
+    print("Geçersiz ID içeren satırlar:")
+    display(df_mapping[invalid_ids])
+    raise ValueError("Geçersiz ID formatı!")
+
+df_mapping["id"] = numeric_ids.astype(int)
+
+# Detaylı ID kontrolleri
+input_ids = set(df_input["id"])
+output_ids = set(df_mapping["id"])
+
+missing_ids = sorted(input_ids - output_ids)
+extra_ids = sorted(output_ids - input_ids)
+
+duplicate_ids = df_mapping[
+    df_mapping["id"].duplicated(keep=False)
+]
+
+print("\nID KONTROLLERİ")
+print("Girdi satır sayısı:", len(df_input))
+print("Çıktı satır sayısı:", len(df_mapping))
+print("Eksik ID sayısı:", len(missing_ids))
+print("Fazla ID sayısı:", len(extra_ids))
+print("Tekrarlanan ID sayısı:", duplicate_ids["id"].nunique())
+
+# Eksik ID'leri göster
+if missing_ids:
+    print("\nEKSİK ID'LER:", missing_ids)
+
+    display(
+        df_input[
+            df_input["id"].isin(missing_ids)
+        ]
+    )
+
+# Fazla ID'leri göster
+if extra_ids:
+    print("\nFAZLA ID'LER:", extra_ids)
+
+    display(
+        df_mapping[
+            df_mapping["id"].isin(extra_ids)
+        ]
+    )
+
+# Tekrarlanan ID'leri göster
+if not duplicate_ids.empty:
+    print("\nTEKRARLANAN ID'LER")
+
+    display(
+        duplicate_ids.sort_values("id")
+    )
+
+# Hatalı ID varsa işlemi durdur
+if missing_ids or extra_ids or not duplicate_ids.empty:
+    raise ValueError("ID eşleştirme hatası!")
 
 # Grup ismi kontrolü
 if df_mapping["yeni_grup"].isna().any():
@@ -124,7 +193,7 @@ df_result = df_input.merge(
     validate="one_to_one"
 )
 
-# Grup bazında özet
+# Grup bazında özet tablo
 df_summary = df_result.groupby(
     "yeni_grup", as_index=False
 )["count"].sum()
@@ -139,7 +208,7 @@ df_summary = df_summary.sort_values(
 ).reset_index(drop=True)
 
 # Özet tablo
-print("OLUŞTURULAN GRUP SAYISI:", len(df_summary))
+print("\nOLUŞTURULAN GRUP SAYISI:", len(df_summary))
 
 display(df_summary)
 
@@ -155,10 +224,10 @@ display(
     ).reset_index(drop=True)
 )
 
-# Kontroller
-print("\nKONTROLLER")
+# Son kontroller
+print("\nTOPLAM KONTROLLERİ")
 print("Girdi satır sayısı:", len(df_input))
 print("Çıktı satır sayısı:", len(df_result))
 print("Girdi count:", df_input["count"].sum())
 print("Çıktı count:", df_result["count"].sum())
-print("Toplam oran:", df_summary["oran"].sum())
+print("Toplam oran:", round(df_summary["oran"].sum(), 2))
