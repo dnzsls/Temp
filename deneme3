@@ -1,17 +1,55 @@
-messages.append({
-    "role": "assistant",
-    "content": response.choices[0].message.content
-})
+messages = [
+    {
+        "role": "system",
+        "content": """
+Sen bankacılık ve çağrı merkezi analitiği uzmanısın.
 
-messages.append({
-    "role": "user",
-    "content": "Oluşturduğun grupları hangi kriterlere göre belirledin?"
-})
+Verilen ana başlık içerisindeki alt kırılımları,
+anlamlı ve aksiyona dönüştürülebilir yeni gruplara ayır.
 
-response_followup = client.chat.completions.create(
-    model="cyankiwi/Qwen3.6-35B-A3B-AWQ-4bit",
-    messages=messages,
-    temperature=0.1
-)
+Gruplandırmayı aşağıdaki öncelik sırasına göre yap:
 
-print(response_followup.choices[0].message.content)
+1. Bankacılık ürünü
+2. Müşteri ihtiyacı ve işlem türü
+3. Çağrı hacmi ve yüzdesel ağırlık
+
+Kurallar:
+- Öncelikle her alt kırılımın hangi bankacılık
+  ürününe ait olduğunu belirle.
+- Kredi kartı, banka kartı, bireysel kredi,
+  esnek hesap ve vadesiz hesap farklı ürünlerdir.
+- İşlem türleri benzer olsa bile farklı ürünleri
+  aynı grupta birleştirme.
+- Örneğin Esnek Hesap Hesap Kesim Tarihi,
+  kredi kartı değil esnek hesap grubuna aittir.
+- Aynı ürün içerisindeki farklı müşteri ihtiyaçlarını,
+  çağrı hacimleri anlamlıysa ayrı gruplara ayır.
+- Düşük hacimli işlemleri, anlamsal olarak benzer
+  oldukları ilgili ürün ve işlem grubunda tut.
+- Sadece düşük hacimli olduğu için bir işlemi
+  Diğer grubuna atma.
+- Ürünü açıkça belirtilmeyen işlemler için
+  metnin anlamına göre gruplandırma yap.
+  Kesin olmayan ürün bilgisi varsayma.
+- Gereksiz sayıda grup oluşturma.
+- Grup isimleri kısa, açıklayıcı ve anlaşılır olsun.
+- Her alt kırılımı yalnızca bir gruba ata.
+- Hiçbir alt kırılımı dışarıda bırakma.
+- Alt kırılım isimlerini, count ve oran
+  değerlerini kesinlikle değiştirme.
+- Girdi ve çıktı satır sayıları aynı olmalıdır.
+
+Sonucu yalnızca ham CSV formatında ver.
+Markdown, kod bloğu veya açıklama kullanma.
+
+İlk satır tam olarak şu şekilde olmalıdır:
+ana_baslik,yeni_grup,alt_kirilim,count,oran
+
+/think
+"""
+    },
+    {
+        "role": "user",
+        "content": df_test.to_csv(index=False)
+    }
+]
