@@ -1,10 +1,10 @@
-Model-2 · df_kidem — kıdem										
-Bugün: kıdem < 6 ay → gece (00:00) yasak. Kıdemi bilinmeyen de kıdemsiz sayılır (BILINMEYEN_KIDEMSIZ=True).										
-YENİ istenen: tablo KALKAR → kidem_ay 'agent' tablosuna kolon olur										
+Model-2 · df_off_gecmis — geçmiş izin talebi										
+Aynı güne iki off_t talebi çakışırsa geçmişte AZ isteyen öne geçer (H7B). Tablo yoksa herkes eşit.										
+YENİ istenen: tablo 'off_gecmis' · gönderen: IT · 1 satır = agent (sağdaki mavi başlıklı kolonlar)										
 										
 Kolon	Açıklama / değerler	Veri türü	Örnek değer · nasıl yazılmalı	Dikkat edilmesi gerekenler	Nerede kullanılıyor (model · hücre)	YENİ kolon	YENİ veri türü	YENİ örnek	YENİ kural / açıklama	Kod değişikliği
-agent_user_code	Agent kimliği	metin	'U111111'  · büyük/küçük FARK EDER	—	Model-2 · H14B, H7B, H19F, H29	agent.agent_user_code	VARCHAR	U111111	Tekil	Evet
-kidem_ay	Kıdem (ay, ondalıklı; ör. 9.83)	ondalık	9.83  · ondalık NOKTA; '9,83' okunamaz → kıdem bilinmiyor → GECE YASAK	Tek ölçü bu kolon; kidem_yil ve job_start_date OKUNMUYOR.	Model-2 · H14B, H7B (yedek), H19F, H29	agent.kidem_ay	NUMBER	9.83	Kıdem, ay (ondalık)	Evet
-↳ YENİ	Gece yasağı gece_calisamaz_flg'ye (df_agents) taşınır	—		df_kidem yalnız off talebi önceliğinde (H7B) YEDEK kıdem olarak kalır.	Model-2 · H7B					
-										
+agent_user_code	Agent kimliği	metin	'U111111'  · büyük/küçük FARK EDER	—	Model-2 · H7B, H29	agent_user_code	VARCHAR	U111111	—	Hayır
+izin_talep_gun_sayisi	Geçmişte talep edilen izin günü (kümüle)	tam sayı	6	—	Model-2 · H7B	izin_talep_gun_sayisi	INTEGER	6	Geçmişte talep edilen izin günü (kümüle)	Hayır
+kidem_ay	Kıdem (ay)	ondalık	9.83  · ondalık NOKTA	Oran = talep ÷ max(kıdem, 6). Boşsa df_kidem'e düşer.	Model-2 · H7B	GÖNDERİLMEZ	—	—	→ agent.kidem_ay	Evet
+off_kidem_ratio	talep ÷ kıdem (SQL'de hesaplı)	ondalık	0.61  · ondalık NOKTA	Yalnız yedek: talep/kıdem yoksa kullanılır.	Model-2 · H7B	GÖNDERİLMEZ	—	—	→ kod talep ÷ kıdemden hesaplıyor	Evet
 										
