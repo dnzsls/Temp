@@ -1,105 +1,93 @@
-import pandas as pd
-from io import StringIO
-
-messages = [
-    {
-        "role": "system",
-        "content": """
-Sen bankacılık çağrı merkezi analitiği konusunda
-uzman bir veri analistisin.
-
-Sana verilen ana başlığa ait alt kırılımları
-inceleyerek anlamlı, anlaşılır ve aksiyona
-dönüştürülebilir yeni gruplar oluştur.
-
-Gruplandırma öncelikleri:
-
-1. Ürün benzerliği
-2. Müşteri ihtiyacı ve işlem benzerliği
-3. Çağrı hacmi ve yüzdesel ağırlık
-
-Analizi aşağıdaki üç aşamada gerçekleştir.
-
-AŞAMA 1 - Ürün Ayrımı
-
-- Öncelikle her alt kırılımın hangi bankacılık
-  ürününe ait olduğunu belirle.
-- Farklı bankacılık ürünlerini kesinlikle aynı
-  grupta birleştirme.
-- Kredi kartı, bireysel kredi, esnek hesap ve
-  vadesiz hesap farklı ürünlerdir.
-- Örneğin Esnek Hesap Hesap Kesim Tarihi,
-  kredi kartı grubuna dahil edilmemelidir.
-- Ürünü açıkça belirtilmeyen işlemleri işlem
-  anlamına göre değerlendir.
-- Ürünü belli olan işlemleri Diğer grubuna atma.
-
-AŞAMA 2 - İşlem ve Hacim Analizi
-
-- Aynı ürüne ait alt kırılımları müşteri ihtiyacı
-  ve işlem benzerliğine göre değerlendir.
-- Benzer müşteri ihtiyaçlarını aynı grupta birleştir.
-- Yüksek hacimli ve farklı müşteri ihtiyaçlarını
-  gerektiğinde ayrı grupla.
-- Aynı ürüne ait düşük hacimli işlemleri ilgili
-  ürün grubunda tut.
-- Toplam çağrı hacmi %3'ün altında kalan grupları,
-  mümkünse aynı ürüne ait anlamlı bir grupla
-  birleştir.
-- Çağrı hacmi hiçbir durumda farklı ürünlerin
-  birleştirilmesine gerekçe olamaz.
-- Anlamsal olarak farklı müşteri ihtiyaçlarını
-  yalnızca düşük hacimli oldukları için birleştirme.
-- Gereksiz sayıda grup oluşturma.
-- Grup sayısını önceden belirleme.
-- Grup isimleri kısa, anlaşılır ve kapsayıcı olsun.
-
-AŞAMA 3 - Sonuç Kontrolü
-
-Oluşturduğun her grubu tekrar kontrol et.
-
-- Grup içerisindeki işlemler aynı ürüne mi ait?
-- Grup içerisindeki müşteri ihtiyaçları uyumlu mu?
-- Gereksiz oluşturulmuş düşük hacimli grup var mı?
-- Grup ismi içerisindeki işlemleri temsil ediyor mu?
-- Her alt kırılım yalnızca bir gruba atanmış mı?
-- Dışarıda bırakılan alt kırılım var mı?
-- Mevcut alt kırılım isimleri korunmuş mu?
-- Count ve oran değerleri korunmuş mu?
-
-Hatalı gruplandırmaları çıktı vermeden önce düzelt.
-
-ÇIKTI FORMATI
-
-Sonucu yalnızca ham CSV formatında ver.
-
-İlk satır kesinlikle şu şekilde olmalıdır:
-
-ana_baslik,yeni_grup,alt_kirilim,count,oran
-
-- Markdown kullanma.
-- Kod bloğu kullanma.
-- Açıklama yazma.
-- Aşama sonuçlarını ayrıca yazma.
-- Grup listesini ayrıca yazma.
-- Ayraç olarak virgül kullan.
-- Ondalık ayraç olarak nokta kullan.
-- Virgül içeren metinleri çift tırnak içine al.
-- Mevcut değerleri değiştirme.
-- Yeni satır ekleme veya satır silme.
-- Girdi ve çıktı satır sayıları aynı olmalıdır.
-"""
-    },
-    {
-        "role": "user",
-        "content": df_test.to_csv(index=False)
-    }
-]
-
-response = client.chat.completions.create(
-    model="cyankiwi/Qwen3.6-35B-A3B-AWQ-4bit",
-    messages=messages,
-    temperature=0.1
+response_clean = (
+    response_text
+    .replace("```csv", "")
+    .replace("```", "")
+    .strip()
 )
 
-response_text = response.choices[0].message.content
+df_result = pd.read_csv(StringIO(response_clean))
+
+df_result.columns = df_result.columns.str.strip()
+
+
+# Kolon kontrolü
+expected_cols = [
+    "ana_baslik", "yeni_grup",
+    "alt_kirilim", "count", "oran"
+]
+
+if list(df_result.columns) != expected_cols:
+    raise ValueError("CSV kolon formatı hatalı!")
+
+
+# Satır sayısı kontrolü
+if len(df_result) != len(df_test):
+    raise ValueError("Girdi ve çıktı satır sayıları farklı!")
+
+
+# Alt kırılım kontrolü
+if sorted(df_result["alt_kirilim"]) != sorted(df_test["alt_kirilim"]):
+    raise ValueError("Alt kırılımlar farklı!")
+
+
+# Count kontrolü
+if df_result["count"].sum() != df_test["count"].sum():
+    raise ValueError("Toplam count değerleri farklı!")
+
+
+# Orijinal count ve oran değerlerini kullan
+df_result = df_result[
+    ["ana_baslik", "alt_kirilim", "yeni_grup"]
+].merge(
+    df_test[["ana_baslik", "alt_kirilim", "count", "oran"]],
+    on=["ana_baslik", "alt_kirilim"],
+    how="left",
+    validate="one_to_one"
+)
+
+if df_result[["count", "oran", "yeni_grup"]].isna().any().any():
+    raise ValueError("Eksik veya eşleşmeyen değer var!")
+
+
+# Grup bazında özet tablo
+df_summary = df_result.groupby(
+    "yeni_grup", as_index=False
+)["count"].sum()
+
+df_summary["oran"] = (
+    df_summary["count"] /
+    df_test["count"].sum() * 100
+).round(2)
+
+df_summary = df_summary.sort_values(
+    "count", ascending=False
+).reset_index(drop=True)
+
+
+# Yeni grupları göster
+print("OLUŞTURULAN GRUP SAYISI:", len(df_summary))
+
+display(df_summary)
+
+
+# Detay tablo
+print("\nDETAY TABLO")
+
+display(
+    df_result[
+        ["yeni_grup", "alt_kirilim", "count", "oran"]
+    ].sort_values(
+        ["yeni_grup", "count"],
+        ascending=[True, False]
+    ).reset_index(drop=True)
+)
+
+
+# Toplam kontrolleri
+print("\nKONTROLLER")
+
+print("Girdi satır sayısı:", len(df_test))
+print("Çıktı satır sayısı:", len(df_result))
+print("Girdi count:", df_test["count"].sum())
+print("Çıktı count:", df_result["count"].sum())
+print("Toplam oran:", df_summary["oran"].sum())
