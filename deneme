@@ -5,84 +5,174 @@ from io import StringIO
 # HER ANA BAŞLIKTA DEĞİŞTİRİLECEK KISIMLAR
 # =========================================================
 
-# 1) Çalışılacak DataFrame (kart yetki ana başlığının df adını yazın)
+# 1) Çalışılacak DataFrame
 df_input = df_test3.copy().reset_index(drop=True)
 
-# 2) Ürünü belirsiz terimlerin tanımları
+# 2) LLM en fazla kaç grup bulabilir
+MAX_GRUP = 8
+
+# 3) Ürünü belirsiz terimlerin tanımları
 TANIMLAR = """
 - Debit kart, Banka Kartı ürünüdür.
-- Ek kart, sanal kart, Platinum kart ve "kredi kartı ile ödeme"
-  içeren işlemler Kredi Kartı ürünüdür.
+- Ek kart, sanal kart ve Platinum kart Kredi Kartı ürünüdür.
 - Hesap sorunları, hesap ekleme, çalışan hesap ve bankacılık
   paketi işlemleri Vadesiz Hesap ürünüdür.
 - Cüzdan, Troy, Paro, hediye kart, ön ödemeli kart ve ürünü
-  belirtilmemiş ürün/hizmet özellikleri soruları
-  "Diğer Ürün ve Hizmetler" grubuna aittir.
+  belirtilmemiş işlemler "Diğer Ürün ve Hizmetler" grubunda
+  toplanabilir. Bu grup için ürün ayrımı kuralı uygulanmaz.
 - Yazımı farklı ama anlamı aynı olan alt kırılımlar
   (örneğin "Alışveriş" ve "Alisveris") aynı gruba girmelidir.
-"""
-
-# 3) Hangi ürün kaç gruba ayrılmalı
-GRUP_KURALI = """
-- Kredi Kartı en fazla 3 gruba ayrılabilir.
-- Banka Kartı en fazla 2 gruba ayrılabilir.
-- Her iki kartta da internet alışveriş, temassız ve yurt dışı
-  kullanım yetkisi açma/kapama işlemleri, kendi ürününün içinde
-  ayrı bir yetki grubunda toplanmalıdır.
-- Esnek Hesap ve Vadesiz Hesap tek bir grupta toplanmalıdır
-  (her biri kendi grubunda).
-- "Diğer Ürün ve Hizmetler" tek bir gruptur ve adı birebir
-  "Diğer Ürün ve Hizmetler" olmalıdır. Bu grup için ürün ayrımı
-  kuralı uygulanmaz.
 """
 
 # =========================================================
 # BURADAN SONRASI SABİT
 # =========================================================
 
+# LLM'i çağırıp temizlenmiş cevabı döndüren fonksiyon
+def llm_cagir(system_prompt, user_content):
+    response = client.chat.completions.create(
+        model="cyankiwi/Qwen3.6-35B-A3B-AWQ-4bit",
+        messages=[
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": user_content},
+        ],
+        temperature=0,
+        extra_body={"chat_template_kwargs": {"enable_thinking": False}}
+    )
+
+    text = response.choices[0].message.content
+    finish_reason = response.choices[0].finish_reason
+
+    if not text:
+        raise ValueError("Model boş cevap döndürdü!")
+
+    if finish_reason != "stop":
+        print(text[-500:])
+        raise ValueError("Model cevabı tamamlamadı, çıktı yarım!")
+
+    return text.replace("```csv", "").replace("```", "").strip()
+
+
 # Her alt kırılıma benzersiz ID ver
 df_input["id"] = df_input.index + 1
 
-messages = [
-    {
-        "role": "system",
-        "content": f"""
+
+# =========================================================
+# ADIM 1 - LLM GRUPLARI BULUR
+# =========================================================
+prompt_1 = f"""
 Sen bankacılık çağrı merkezi analitiği konusunda
 uzman bir veri analistisin.
 
-Sana verilen ana başlığa ait alt kırılımları
-inceleyerek anlamlı, anlaşılır ve aksiyona
-dönüştürülebilir yeni gruplar oluştur.
+GÖREV
+Sana verilen ana başlığa ait alt kırılımları inceleyerek
+CRM ekibinin aksiyon alabileceği anlamlı gruplar belirle.
+Bu adımda alt kırılımları gruplara atama,
+yalnızca grup listesini oluştur.
 
 TANIMLAR
 {TANIMLAR}
 
-Gruplandırmayı üç aşamada gerçekleştir:
+Grupları üç aşamada belirle:
 
 AŞAMA 1 - Ürün Ayrımı
 
-- Her alt kırılımın ait olduğu bankacılık ürününü belirle.
-- Farklı bankacılık ürünlerini kesinlikle aynı
-  grupta birleştirme.
-- Kredi kartı, banka kartı, bireysel kredi,
-  esnek hesap ve vadesiz hesap birbirinden
-  bağımsız ürünlerdir.
+- Alt kırılımların hangi ürünlere ait olduğunu belirle.
+- Farklı bankacılık ürünleri aynı grupta olamaz.
 
-AŞAMA 2 - İşlem ve Hacim Analizi
-{GRUP_KURALI}
-- Düşük hacimli işlemleri ilgili ürünün en benzer grubuna ekle,
-  tek başına grup yapma.
-- Çağrı hacmi hiçbir durumda farklı ürünlerin
-  birleştirilmesine gerekçe olamaz.
+AŞAMA 2 - Grup Belirleme
+
+- Toplam en fazla {MAX_GRUP} grup oluştur.
+- Yüksek hacimli ürünleri müşteri ihtiyacına göre ayır.
+- Düşük hacimli ürünlere tek grup ver.
+- Düşük hacimli işlemler için ayrı grup açma,
+  kapsayıcı bir grubun içeriğine ekle.
 
 AŞAMA 3 - Sonuç Kontrolü
 
-- Cevabı oluşturmadan önce her grubu kontrol et.
-- Bir grup birden fazla farklı ürün içeriyorsa ayır.
-- Grup adı, ürün adı ve müşteri ihtiyacından oluşsun.
-  Örnek: "Kredi Kartı Borç Yapılandırma ve Öteleme"
-- "Diğer Ürün ve Hizmetler" dışında, "İşlemleri", "Genel",
-  "Diğer" gibi grubun içeriğini anlatmayan isimler kullanma.
+- Grup sayısının {MAX_GRUP} grubu geçmediğini kontrol et.
+- Her alt kırılımın bir grubun içeriğine uyduğunu kontrol et.
+- Grup adı ürün adı ve müşteri ihtiyacından oluşsun.
+- "Diğer Ürün ve Hizmetler" dışında "İşlemleri", "Genel",
+  "Diğer" gibi içeriği anlatmayan isimler kullanma.
+
+ÇIKTI FORMATI
+
+- Noktalı virgülle ayrılmış iki kolon yaz.
+- İlk satır: grup;icerik
+- icerik kolonu grubun kapsadığı işlemleri kısaca anlatsın.
+- Değerlerde noktalı virgül kullanma.
+- Markdown, kod bloğu veya açıklama yazma.
+"""
+
+grup_text = llm_cagir(
+    prompt_1,
+    df_input[["ana_baslik", "alt_kirilim", "count", "oran"]].to_csv(index=False)
+)
+
+df_gruplar = pd.read_csv(StringIO(grup_text), sep=";")
+df_gruplar.columns = df_gruplar.columns.str.strip()
+
+if list(df_gruplar.columns) != ["grup", "icerik"]:
+    print(grup_text)
+    raise ValueError("Grup listesi formatı hatalı!")
+
+df_gruplar["grup"] = df_gruplar["grup"].fillna("").str.strip()
+
+if df_gruplar["grup"].eq("").any():
+    raise ValueError("Boş grup adı var!")
+
+if df_gruplar["grup"].duplicated().any():
+    display(df_gruplar)
+    raise ValueError("Aynı grup adı iki kez yazılmış!")
+
+if len(df_gruplar) > MAX_GRUP:
+    display(df_gruplar)
+    raise ValueError(f"LLM {len(df_gruplar)} grup buldu, sınır {MAX_GRUP}!")
+
+print("ADIM 1 - LLM'İN BULDUĞU GRUPLAR:", len(df_gruplar))
+display(df_gruplar)
+
+# Grupları prompt'a yazılacak metne çevir: "- Grup adı: içerik"
+grup_listesi = "\n".join(
+    f"- {g}: {i}" for g, i in zip(df_gruplar["grup"], df_gruplar["icerik"])
+)
+
+
+# =========================================================
+# ADIM 2 - LLM HER SATIRI BU GRUPLARDAN BİRİNE ATAR
+# =========================================================
+prompt_2 = f"""
+Sen bankacılık çağrı merkezi analitiği konusunda
+uzman bir veri analistisin.
+
+GÖREV
+Sana verilen her alt kırılımı aşağıdaki GRUPLAR listesinden
+tam olarak bir gruba ata.
+Yeni grup oluşturma, grup adlarını değiştirme.
+
+GRUPLAR (Grup adı: grubun içeriği)
+{grup_listesi}
+
+TANIMLAR
+{TANIMLAR}
+
+Atamayı üç aşamada gerçekleştir:
+
+AŞAMA 1 - Ürün Ayrımı
+
+- Alt kırılımın hangi ürüne ait olduğunu belirle.
+- Bir alt kırılımı başka bir ürünün grubuna atama.
+
+AŞAMA 2 - Grup Seçimi
+
+- Alt kırılımın ürününe ait gruplar içinden
+  içeriği en uygun olanı seç.
+- Tam uyan içerik yoksa aynı ürünün en yakın grubunu seç.
+
+AŞAMA 3 - Sonuç Kontrolü
+
+- Yazdığın her grup adının listede birebir bulunduğunu kontrol et.
 - Her ID'yi yalnızca bir gruba ata.
 - Hiçbir ID'yi dışarıda bırakma.
 
@@ -96,46 +186,13 @@ id,yeni_grup
 - Yalnızca id ve yeni_grup kolonlarını döndür.
 - Girdideki her ID için bir satır yaz ve girdideki sırayı koru.
 - ID değerlerini değiştirme.
-- Aynı gruba ait satırlarda grup ismini birebir
-  aynı şekilde yaz.
-- Grup isimlerinde virgül kullanma.
+- Grup adını listedeki haliyle birebir yaz.
 - Markdown, kod bloğu veya açıklama yazma.
 """
-    },
-    {
-        "role": "user",
-        "content": df_input[
-            ["id", "ana_baslik", "alt_kirilim", "count", "oran"]
-        ].to_csv(index=False)
-    }
-]
 
-# LLM çağrısı
-response = client.chat.completions.create(
-    model="cyankiwi/Qwen3.6-35B-A3B-AWQ-4bit",
-    messages=messages,
-    temperature=0,
-    extra_body={"chat_template_kwargs": {"enable_thinking": False}}
-)
-
-response_text = response.choices[0].message.content
-finish_reason = response.choices[0].finish_reason
-
-print("Finish reason:", finish_reason)
-
-if not response_text:
-    raise ValueError("Model boş cevap döndürdü!")
-
-if finish_reason != "stop":
-    print(response_text[-500:])
-    raise ValueError("Model cevabı tamamlamadı, çıktı yarım!")
-
-# CSV temizleme
-response_clean = (
-    response_text
-    .replace("```csv", "")
-    .replace("```", "")
-    .strip()
+response_clean = llm_cagir(
+    prompt_2,
+    df_input[["id", "alt_kirilim", "count", "oran"]].to_csv(index=False)
 )
 
 df_mapping = pd.read_csv(StringIO(response_clean))
@@ -200,8 +257,15 @@ if df_mapping["yeni_grup"].isna().any():
 
 df_mapping["yeni_grup"] = df_mapping["yeni_grup"].str.strip()
 
-if df_mapping["yeni_grup"].eq("").any():
-    raise ValueError("Boş grup ismi var!")
+# Adım 1'de bulunmayan grup adı var mı?
+gecersiz_gruplar = df_mapping[
+    ~df_mapping["yeni_grup"].isin(df_gruplar["grup"])
+]
+
+if not gecersiz_gruplar.empty:
+    print("\nADIM 1'DE OLMAYAN GRUP ADLARI:")
+    display(gecersiz_gruplar)
+    raise ValueError("Model listede olmayan grup adı yazdı!")
 
 # Orijinal veriyle birleştir
 df_result = df_input.merge(
@@ -225,7 +289,12 @@ df_summary = df_summary.sort_values(
     "count", ascending=False
 ).reset_index(drop=True)
 
-print("\nOLUŞTURULAN GRUP SAYISI:", len(df_summary))
+# Adım 1'de bulunup hiç satır atanmayan grup var mı?
+bos_gruplar = sorted(set(df_gruplar["grup"]) - set(df_summary["yeni_grup"]))
+if bos_gruplar:
+    print("\nUYARI - Hiç satır atanmayan gruplar:", bos_gruplar)
+
+print("\nADIM 2 - OLUŞAN GRUP SAYISI:", len(df_summary))
 display(df_summary)
 
 print("\nDETAY TABLO")
