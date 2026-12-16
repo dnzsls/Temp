@@ -1,10 +1,11 @@
-toplam_cagri = cagri_neden.select("callid").distinct().count()
+ornek_id = cagri_neden.first()["callid"]
+print("Örnek çağrı:", ornek_id)
 
-ozet = (cagri_neden.groupBy("queryname")
-        .agg(F.count("*").alias("cagri"),
-             F.sum("yakalanma").alias("yakalanma"))
-        .withColumn("cagri_yuzde",
-                    F.round(F.col("cagri") / toplam_cagri * 100, 2))
-        .orderBy(F.desc("cagri")))
+print("ÖNCE (ham):")
+ham.filter(F.col("callid") == ornek_id) \
+   .orderBy("queryname") \
+   .show(50, truncate=False)
 
-ozet.show(50, truncate=False)
+print("SONRA (cagri_neden):")
+cagri_neden.filter(F.col("callid") == ornek_id) \
+           .show(truncate=False)
