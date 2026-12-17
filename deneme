@@ -1,17 +1,12 @@
-# KONTROL — takım başına kaç hafta AKŞAM grubunda + üyelerin kısıtı
-satir = []
-for T, uyeler in takimlar.items():
-    hafta_ak = [f"W{wk[1]}" for (T2, wk, g), v in takim_grup.items()
-                if T2 == T and g == "aksam" and solver.Value(v)]
-    hafta_sb = [f"W{wk[1]}" for (T2, wk, g), v in takim_grup.items()
-                if T2 == T and g == "sabah" and solver.Value(v)]
-    satir.append({
-        "takim": takim_gor(T, 30), "uye": len(uyeler),
-        "sabahci": sum(a in sabah_agents for a in uyeler),
-        "kidemsiz": sum(a in junior_agents for a in uyeler),
-        "hamile_sut": sum(a in hafta_sonu_yasak for a in uyeler),
-        "aksam_hafta": len(hafta_ak), "aksam_haftalari": hafta_ak,
-        "sabah_haftalari": hafta_sb,
-    })
-df_takim_aksam = pd.DataFrame(satir).sort_values("aksam_hafta")
-display(df_takim_aksam)
+# KONTROL — H19B gerçekten çalıştı mı + takım başına geçmiş akşam oranı ve katsayı
+print("W_GECMIS:", W_GECMIS, "| df_gecmis:", None if df_gecmis is None else df_gecmis.shape)
+_terim = sum(1 for (T, wk, g) in takim_grup if g == "aksam" and gecmis_katsayi.get((T, "aksam")))
+print("H19B'nin cezaya bağladığı (takım, hafta) akşam terimi:", _terim)
+print("geçmiş akşam ORTALAMASI: %", round(100 * _ort["aksam"], 1) if "_ort" in globals() else "yok")
+for T in takimlar:
+    _oran = (_tk.at[T, "aksam"] / _tk.at[T, "top"]) if ("_tk" in globals() and T in _tk.index
+                                                       and _tk.at[T, "top"] > 0) else None
+    _ak = sum(1 for (T2, wk, g), v in takim_grup.items()
+              if T2 == T and g == "aksam" and solver.Value(v))
+    print(f"{takim_gor(T, 30):<32} geçmiş akşam %{'—' if _oran is None else round(100 * _oran, 1)}"
+          f"  katsayı {gecmis_katsayi.get((T, 'aksam'), 0):>4}  bu ay akşam hafta {_ak}")
