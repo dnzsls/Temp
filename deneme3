@@ -1,7 +1,28 @@
-# %% [HÜCRE 4] — KUYRUĞA SÜZ ────────────────────────────────────────────
-hedef = f"{QUEUE}_cagrilar"                        # "yatirim" → "yatirim_cagrilar"
-df_kuyruk = df_agents[df_agents["line_based_main_group"].astype(str).str.strip() == hedef].copy()
-df_kuyruk["kuyruk"] = QUEUE
+# KONTROL — takım akşam dengesi gerçekten kuruldu mu, her takım kaç hafta akşam aldı
+print("TAKIM_AKSAM:", globals().get("TAKIM_AKSAM", "YOK → H0 eski"))
+print("takim_aksam_hedef:", "YOK → H19 eski" if "takim_aksam_hedef" not in globals()
+      else f"{len(takim_aksam_hedef)} takım")
+print("W_TAKIM:", W_TAKIM, "| W_GECMIS:", W_GECMIS)
 
-print(f"'{QUEUE}' agent: {len(df_kuyruk)} / {len(df_agents)} (diğer kuyruklar elendi)")
-print(df_kuyruk[["agent_user_code", "agent_name", "line_based_main_group", "kuyruk"]].head())
+_hafta_ak = sorted({wk for (T, wk, g) in takim_grup if g == "aksam"})
+print("akşam grubu açık haftalar:", [f"W{w[1]}" for w in _hafta_ak],
+      "| sınır haftası (kural dışı):", KILIT_HAFTA)
+for T in takimlar:
+    _sec = [f"W{wk[1]}" for (T2, wk, g) in takim_grup if T2 == T and g == "aksam"]
+    _al = [f"W{wk[1]}" for (T2, wk, g), v in takim_grup.items()
+           if T2 == T and g == "aksam" and solver.Value(v)]
+    _tb, _tv, _muaf = globals().get("takim_aksam_hedef", {}).get(T, ("-", "-", "-"))
+    print(f"{takim_gor(T, 30):<32} akşam seçeneği {len(_sec)} hafta | aldı {_al} "
+          f"| taban {_tb} tavan {_tv} muaf {_muaf} "
+          f"| H19B katsayı {gecmis_katsayi.get((T, 'aksam'), 0)}")
+
+# her hafta kaç takım akşamda (akşam talebi kaç takım gerektiriyor)
+for wk in _hafta_ak:
+    _n = [takim_gor(T, 15) for (T, w, g), v in takim_grup.items()
+          if w == wk and g == "aksam" and solver.Value(v)]
+    print(f"  W{wk[1]}: akşamda {len(_n)} takım {_n}")
+
+# amaçta takım akşam cezası ödendi mi
+_ak_ceza = [(e, t) for e, t in zip(amac.etiket, amac) if "takaksam" in str(t)]
+print("takım akşam ceza terimi sayısı (amaçta):", len(_ak_ceza))
+print("durum:", solver.StatusName(status), "| amaç:", solver.ObjectiveValue())
