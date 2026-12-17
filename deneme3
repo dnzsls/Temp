@@ -780,13 +780,14 @@ TAKIM_AKSAM_TAVAN = 2
 # ════════════════════════════════════════════════════════════════════════
 # ══ PART-TIME (H20P + H22P)
 # ════════════════════════════════════════════════════════════════════════
-# H.sonu çalışan PT → ANA MODELDE (H20P), Model-1'in PT kovalarına; hafta boyu tek vardiya.
+# H.sonu çalışan PT → ANA MODELDE (H20P), Model-1'in PT kovalarına; hafta içi tek vardiya.
 # Hamile/süt PT     → çözümden sonra (H22P); h.sonu yok, hafta içi tek SABAH vardiyası,
 #                     vardiya ve günler slot açığına göre (Erlang ham − atanan).
 PT = {
     "enabled": True,
     "hafta_gun": 5,                                       # tam haftada PT çalışma günü
-    "W_PT_KOVA": 100,                                     # PT kovasından eksik/fazla her kişi
+    "W_PT_KOVA": 100,                                     # hafta içi PT kovasından eksik/fazla her kişi
+    "W_PT_KOVA_HS": 500,                                  # hafta sonu PT kovası (öncelikli → daha ağır)
     "vardiyalar": ["09:00-13:00", "10:00-14:00", "11:00-15:00", "12:00-16:00",
                    "13:00-17:00", "17:00-21:00", "19:00-23:00", "20:00-00:00"],
     "hamile_son_bitis": "20:00",                          # hamile/süt PT en geç bu saatte biter
@@ -6258,11 +6259,11 @@ else:
 # %% [HÜCRE 20P] — PART-TIME: H.SONU ÇALIŞAN PT (aynı modelde) ─────────────
 # Hamile/süt OLMAYAN PT'ler tam zamanlılarla aynı modelde çözülür. Kovaları ayrı
 # (Model-1 PT dağılımı) → tam zamanlıların coverage'ına girmez.
-#   sert   : günde ≤1 · hafta boyu tek vardiya · haftada 5 gün (kısmi hafta orantılı,
-#            müsait günle sınırlı) · 7 gün üst üste yok · 11 saat dinlenme · kapalı günde yok
+#   sert   : günde ≤1 · HAFTA İÇİ tek vardiya (Cmt/Pzr serbest) · haftada 5 gün (kısmi hafta
+#            orantılı, müsait günle sınırlı) · 7 gün üst üste yok · 11 saat dinlenme · kapalı günde yok
+#   yumuşak: hafta sonu kovası W_PT_KOVA_HS (öncelikli), hafta içi W_PT_KOVA
 #   önceki ay: df_onceki'de PT'nin satırı VARSA 7 gün, 11 saat, sınır haftası gün sayısı
 #            ve vardiyası oradan devam eder; YOKSA o PT için bu kontroller ay içiyle sınırlı.
-#   yumuşak: PT kovası = Model-1 kişi sayısı (eksik/fazla her kişi W_PT_KOVA)
 # Hamile/süt PT → H22P (çözümden sonra).
 
 def _pt_kapali(row):
@@ -6313,23 +6314,27 @@ if PT.get("enabled") and len(df_pt):
                 n_pt["gun"] += 1
         _onc_var = p in onceki_calisti                   # önceki ay verisi var mı
         _onc_g = onceki_gunluk.get(p, {})
-        for wk, gunler in _pt_hafta.items():         # (2) hafta: tek vardiya + gün sayısı
+        for wk, gunler in _pt_hafta.items():         # (2) hafta: hafta içi tek vardiya + gün sayısı
             _mus = [ds for ds in gunler if any((p, ds, v) in xp for v in PT_VARDIYALAR)]
             if not _mus:
                 continue
             _sinir = _onc_var and wk == SINIR_HAFTA and TASIMA_GUNLER
             if _sinir:                               # sınır haftası: önceki aydaki vardiyada devam
                 _ov = {"-".join(_vardiya_parse(_onc_g[d])) for d in TASIMA_GUNLER
-                       if d in onceki_calisti[p] and _vardiya_parse(_onc_g.get(d, ""))}
+                       if d.weekday() < 5 and d in onceki_calisti[p]
+                       and _vardiya_parse(_onc_g.get(d, ""))}
                 if len(_ov) == 1 and next(iter(_ov)) in PT_VARDIYALAR:
                     for ds in gunler:
+                        if dt.date.fromisoformat(ds).weekday() >= 5:
+                            continue
                         for v in PT_VARDIYALAR:
                             if v not in _ov and (p, ds, v) in xp:
                                 _kt_pt.append(model.Add(xp[(p, ds, v)] == 0))
                     n_pt["onceki"] += 1
             _ind = []
             for v in PT_VARDIYALAR:
-                _xs = [xp[(p, ds, v)] for ds in gunler if (p, ds, v) in xp]
+                _xs = [xp[(p, ds, v)] for ds in gunler if (p, ds, v) in xp
+                       and dt.date.fromisoformat(ds).weekday() < 5]
                 if _xs:
                     _i = model.NewBoolVar(f"ptv_{p}_{wk[1]}_{v}".replace(":", ""))
                     for _xv in _xs:
@@ -6373,8 +6378,8 @@ if PT.get("enabled") and len(df_pt):
                     _kt_pt.append(model.Add(xp[(p, AY_ILK.isoformat(), v2)] == 0))
                     n_pt["11s"] += 1
 
-    # (5) PT kovası: atanan + eksik − fazla = Model-1 kişi (yumuşak)
-    _pt_sapma = []
+    # (5) PT kovası: atanan + eksik − fazla = Model-1 kişi (yumuşak; hafta sonu ağır)
+    _pt_sapma, _pt_sapma_hs = [], []
     for ds in PLAN_GUNLER:
         for v in PT_VARDIYALAR:
             _xs = [xp[(p, ds, v)] for p in pt_model if (p, ds, v) in xp]
@@ -6384,13 +6389,18 @@ if PT.get("enabled") and len(df_pt):
             _e = model.NewIntVar(0, _k, f"ptek_{ds}_{v}".replace(":", ""))
             _f = model.NewIntVar(0, len(_xs), f"ptfz_{ds}_{v}".replace(":", ""))
             model.Add(sum(_xs) + _e - _f == _k)
-            _pt_sapma += [_e, _f]
+            if dt.date.fromisoformat(ds).weekday() >= 5:
+                _pt_sapma_hs += [_e, _f]
+            else:
+                _pt_sapma += [_e, _f]
     _tes_ekle("H20P_PT", *_kt_pt)
     if _pt_sapma:
         amac.append(PT["W_PT_KOVA"] * sum(_pt_sapma))
+    if _pt_sapma_hs:
+        amac.append(PT["W_PT_KOVA_HS"] * sum(_pt_sapma_hs))
     print(f"PT (aynı modelde): {len(pt_model)} kişi, {len(xp)} değişken  |  sert: günde ≤1, "
-          f"hafta tek vardiya + {PT['hafta_gun']} gün ({n_pt['hafta']} kişi-hafta), 7 gün "
-          f"({n_pt['7gun']}), 11 saat ({n_pt['11s']} çift)  |  kova sapması W={PT['W_PT_KOVA']}  "
+          f"hafta içi tek vardiya + {PT['hafta_gun']} gün ({n_pt['hafta']} kişi-hafta), 7 gün "
+          f"({n_pt['7gun']}), 11 saat ({n_pt['11s']} çift)  |  kova sapması h.içi {PT['W_PT_KOVA']} / h.sonu {PT['W_PT_KOVA_HS']}  "
           f"|  önceki ay verisi {sum(1 for p in pt_model if p in onceki_calisti)}/{len(pt_model)} PT "
           f"(sınır haftası vardiya kilidi {n_pt['onceki']})  "
           f"|  hamile/süt PT {int(df_pt['hs_calisamaz'].sum())} → H22P")
