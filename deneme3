@@ -787,7 +787,8 @@ PT = {
     "enabled": True,
     "hafta_gun": 5,                                       # tam haftada PT çalışma günü
     "W_PT_KOVA": 100,                                     # PT kovasından eksik/fazla her kişi
-    "vardiyalar": ["09:00-13:00", "10:00-14:00", "19:00-23:00"],   # Model-1 ile aynı
+    "baslangiclar": ["09:00", "10:00", "11:00", "12:00", "13:00", "17:00", "19:00", "20:00"],
+    "sure_saat": 4,                                       # PT vardiya süresi (09:00 → 09:00-13:00)
     "hamile_son_bitis": "20:00",                          # hamile/süt PT en geç bu saatte biter
 }
 
@@ -949,11 +950,12 @@ for ds in sorted(results.keys()):
         info = sc.get(shift, {})
         if kisi > 0 and info.get("company") == "part_time":
             _dp = dt.date.fromisoformat(ds)
+            _pb = str(info.get("start"))[:5]
+            _pe = str(info.get("end"))[:5].replace("24:00", "00:00")
             pt_satirlar.append({
                 "tarih": ds, "gun": DAY_TR[_dp.weekday()],
-                "hafta_sonu": int(_dp.weekday() > 4), "vardiya": shift,
-                "baslangic": info.get("start"), "bitis": info.get("end"),
-                "kisi": int(kisi),
+                "hafta_sonu": int(_dp.weekday() > 4), "vardiya": f"{_pb}-{_pe}",
+                "kod": shift, "baslangic": _pb, "bitis": _pe, "kisi": int(kisi),
             })
         if kisi <= 0 or info.get("company") != "inhouse":
             continue
@@ -990,7 +992,7 @@ else:
 print(df_talep.head(8).to_string(index=False))
 
 # PT kovaları (Model-1) — kim nereye: H22P
-df_pt_talep = pd.DataFrame(pt_satirlar, columns=["tarih", "gun", "hafta_sonu", "vardiya",
+df_pt_talep = pd.DataFrame(pt_satirlar, columns=["tarih", "gun", "hafta_sonu", "vardiya", "kod",
                                                  "baslangic", "bitis", "kisi"])
 if len(df_pt_talep):
     _ptg = df_pt_talep.groupby("hafta_sonu")["kisi"].sum()
@@ -6258,6 +6260,8 @@ else:
 # (Model-1 PT dağılımı) → tam zamanlıların coverage'ına girmez.
 #   sert   : günde ≤1 · hafta boyu tek vardiya · haftada 5 gün (kısmi hafta orantılı,
 #            müsait günle sınırlı) · 7 gün üst üste yok · 11 saat dinlenme · kapalı günde yok
+#   önceki ay: df_onceki'de PT'nin satırı VARSA 7 gün, 11 saat, sınır haftası gün sayısı
+#            ve vardiyası oradan devam eder; YOKSA o PT için bu kontroller ay içiyle sınırlı.
 #   yumuşak: PT kovası = Model-1 kişi sayısı (eksik/fazla her kişi W_PT_KOVA)
 # Hamile/süt PT → H22P (çözümden sonra).
 
@@ -6278,7 +6282,13 @@ def _pt_kapali(row):
 xp = {}                                             # (PT, gün, PT vardiyası) → BoolVar
 pt_model = []                                       # modeldeki PT kodları
 _pt_kv = {(r.tarih, r.vardiya): int(r.kisi) for r in df_pt_talep.itertuples()}
-PT_VARDIYALAR = sorted(set(PT["vardiyalar"]) | set(df_pt_talep["vardiya"]),
+def _pt_vardiya(bas):
+    """'09:00' → '09:00-13:00' (süre PT['sure_saat']; gece yarısı '00:00')."""
+    _m = (bas_dakika(bas) + PT["sure_saat"] * 60) % 1440
+    return f"{bas}-{_m // 60:02d}:{_m % 60:02d}"
+
+
+PT_VARDIYALAR = sorted({_pt_vardiya(b) for b in PT["baslangiclar"]} | set(df_pt_talep["vardiya"]),
                        key=lambda v: bas_dakika(v.split("-")[0]))
 _pt_hafta = {}
 for ds in PLAN_GUNLER:
@@ -6299,17 +6309,29 @@ if PT.get("enabled") and len(df_pt):
         """PT o gün çalışıyor mu (0/1 ifade)."""
         return sum(xp[(p, ds, v)] for v in PT_VARDIYALAR if (p, ds, v) in xp)
 
-    n_pt = {"gun": 0, "hafta": 0, "7gun": 0, "11s": 0}
+    n_pt = {"gun": 0, "hafta": 0, "7gun": 0, "11s": 0, "onceki": 0}
     _kt_pt = []                                      # TESHIS_MODU: PT sert kuralları
     for p in pt_model:
         for ds in PLAN_GUNLER:                       # (1) günde ≤1 vardiya
             if any((p, ds, v) in xp for v in PT_VARDIYALAR):
                 _kt_pt.append(model.Add(_pt_gun(p, ds) <= 1))
                 n_pt["gun"] += 1
+        _onc_var = p in onceki_calisti                   # önceki ay verisi var mı
+        _onc_g = onceki_gunluk.get(p, {})
         for wk, gunler in _pt_hafta.items():         # (2) hafta: tek vardiya + gün sayısı
             _mus = [ds for ds in gunler if any((p, ds, v) in xp for v in PT_VARDIYALAR)]
             if not _mus:
                 continue
+            _sinir = _onc_var and wk == SINIR_HAFTA and TASIMA_GUNLER
+            if _sinir:                               # sınır haftası: önceki aydaki vardiyada devam
+                _ov = {"-".join(_vardiya_parse(_onc_g[d])) for d in TASIMA_GUNLER
+                       if d in onceki_calisti[p] and _vardiya_parse(_onc_g.get(d, ""))}
+                if len(_ov) == 1 and next(iter(_ov)) in PT_VARDIYALAR:
+                    for ds in gunler:
+                        for v in PT_VARDIYALAR:
+                            if v not in _ov and (p, ds, v) in xp:
+                                _kt_pt.append(model.Add(xp[(p, ds, v)] == 0))
+                    n_pt["onceki"] += 1
             _ind = []
             for v in PT_VARDIYALAR:
                 _xs = [xp[(p, ds, v)] for ds in gunler if (p, ds, v) in xp]
@@ -6319,7 +6341,11 @@ if PT.get("enabled") and len(df_pt):
                         _kt_pt.append(model.Add(_xv <= _i))
                     _ind.append(_i)
             _kt_pt.append(model.Add(sum(_ind) <= 1))
-            _hedef = min(round(PT["hafta_gun"] * len(gunler) / 7), len(_mus))
+            if _sinir:                               # tam hafta 5 gün − önceki ayda çalışılan
+                _hedef = min(max(0, PT["hafta_gun"] - len(onceki_calisti[p] & set(TASIMA_GUNLER))),
+                             len(_mus))
+            else:
+                _hedef = min(round(PT["hafta_gun"] * len(gunler) / 7), len(_mus))
             _kt_pt.append(model.Add(sum(_pt_gun(p, ds) for ds in _mus) == _hedef))
             n_pt["hafta"] += 1
         for i in range(len(PLAN_GUNLER) - 6):        # (3) 7 gün üst üste çalışmaz
@@ -6327,6 +6353,14 @@ if PT.get("enabled") and len(df_pt):
             if (dt.date.fromisoformat(_p7[-1]) - dt.date.fromisoformat(_p7[0])).days == 6:
                 _kt_pt.append(model.Add(sum(_pt_gun(p, ds) for ds in _p7) <= 6))
                 n_pt["7gun"] += 1
+        if _onc_var:                                 # (3b) ay başı pencereleri: önceki ay çalışılan günler
+            for k in range(1, 7):
+                _p7 = [ds for ds in PLAN_GUNLER[:k]]
+                _bas7 = AY_ILK - dt.timedelta(days=7 - k)
+                _o = sum(1 for d in onceki_calisti[p] if _bas7 <= d < AY_ILK)
+                if _o + len(_p7) > 6:
+                    _kt_pt.append(model.Add(sum(_pt_gun(p, ds) for ds in _p7) <= max(0, 6 - _o)))
+                    n_pt["7gun"] += 1
         for ds1, ds2 in ardisik:                     # (4) 11 saat dinlenme (H15 ile aynı hesap)
             for v1 in PT_VARDIYALAR:
                 if (p, ds1, v1) not in xp:
@@ -6336,6 +6370,13 @@ if PT.get("enabled") and len(df_pt):
                     if (p, ds2, v2) in xp and bas_dakika(v2.split("-")[0]) + 1440 - b1_abs < DINLENME:
                         _kt_pt.append(model.Add(xp[(p, ds1, v1)] + xp[(p, ds2, v2)] <= 1))
                         n_pt["11s"] += 1
+        _sv = onceki_son_vardiya.get(p)              # (4b) önceki ayın son günü → ayın 1'i
+        if _sv and _vardiya_parse(_sv):
+            _b1 = bitis_abs(*_vardiya_parse(_sv))
+            for v2 in PT_VARDIYALAR:
+                if (p, AY_ILK.isoformat(), v2) in xp and bas_dakika(v2.split("-")[0]) + 1440 - _b1 < DINLENME:
+                    _kt_pt.append(model.Add(xp[(p, AY_ILK.isoformat(), v2)] == 0))
+                    n_pt["11s"] += 1
 
     # (5) PT kovası: atanan + eksik − fazla = Model-1 kişi (yumuşak)
     _pt_sapma = []
@@ -6355,6 +6396,8 @@ if PT.get("enabled") and len(df_pt):
     print(f"PT (aynı modelde): {len(pt_model)} kişi, {len(xp)} değişken  |  sert: günde ≤1, "
           f"hafta tek vardiya + {PT['hafta_gun']} gün ({n_pt['hafta']} kişi-hafta), 7 gün "
           f"({n_pt['7gun']}), 11 saat ({n_pt['11s']} çift)  |  kova sapması W={PT['W_PT_KOVA']}  "
+          f"|  önceki ay verisi {sum(1 for p in pt_model if p in onceki_calisti)}/{len(pt_model)} PT "
+          f"(sınır haftası vardiya kilidi {n_pt['onceki']})  "
           f"|  hamile/süt PT {int(df_pt['hs_calisamaz'].sum())} → H22P")
 else:
     print("PT (aynı modelde): KAPALI ya da PT yok")
