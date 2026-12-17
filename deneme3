@@ -787,8 +787,8 @@ PT = {
     "enabled": True,
     "hafta_gun": 5,                                       # tam haftada PT çalışma günü
     "W_PT_KOVA": 100,                                     # PT kovasından eksik/fazla her kişi
-    "baslangiclar": ["09:00", "10:00", "11:00", "12:00", "13:00", "17:00", "19:00", "20:00"],
-    "sure_saat": 4,                                       # PT vardiya süresi (09:00 → 09:00-13:00)
+    "vardiyalar": ["09:00-13:00", "10:00-14:00", "11:00-15:00", "12:00-16:00",
+                   "13:00-17:00", "17:00-21:00", "19:00-23:00", "20:00-00:00"],
     "hamile_son_bitis": "20:00",                          # hamile/süt PT en geç bu saatte biter
 }
 
@@ -6282,13 +6282,8 @@ def _pt_kapali(row):
 xp = {}                                             # (PT, gün, PT vardiyası) → BoolVar
 pt_model = []                                       # modeldeki PT kodları
 _pt_kv = {(r.tarih, r.vardiya): int(r.kisi) for r in df_pt_talep.itertuples()}
-def _pt_vardiya(bas):
-    """'09:00' → '09:00-13:00' (süre PT['sure_saat']; gece yarısı '00:00')."""
-    _m = (bas_dakika(bas) + PT["sure_saat"] * 60) % 1440
-    return f"{bas}-{_m // 60:02d}:{_m % 60:02d}"
-
-
-PT_VARDIYALAR = sorted({_pt_vardiya(b) for b in PT["baslangiclar"]} | set(df_pt_talep["vardiya"]),
+PT_VARDIYALAR = sorted({str(v).strip().replace("24:00", "00:00") for v in PT["vardiyalar"]}
+                       | set(df_pt_talep["vardiya"]),
                        key=lambda v: bas_dakika(v.split("-")[0]))
 _pt_hafta = {}
 for ds in PLAN_GUNLER:
