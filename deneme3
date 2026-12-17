@@ -1,28 +1,29 @@
-# KONTROL — takım akşam dengesi gerçekten kuruldu mu, her takım kaç hafta akşam aldı
-print("TAKIM_AKSAM:", globals().get("TAKIM_AKSAM", "YOK → H0 eski"))
-print("takim_aksam_hedef:", "YOK → H19 eski" if "takim_aksam_hedef" not in globals()
-      else f"{len(takim_aksam_hedef)} takım")
-print("W_TAKIM:", W_TAKIM, "| W_GECMIS:", W_GECMIS)
-
-_hafta_ak = sorted({wk for (T, wk, g) in takim_grup if g == "aksam"})
-print("akşam grubu açık haftalar:", [f"W{w[1]}" for w in _hafta_ak],
-      "| sınır haftası (kural dışı):", KILIT_HAFTA)
-for T in takimlar:
-    _sec = [f"W{wk[1]}" for (T2, wk, g) in takim_grup if T2 == T and g == "aksam"]
-    _al = [f"W{wk[1]}" for (T2, wk, g), v in takim_grup.items()
-           if T2 == T and g == "aksam" and solver.Value(v)]
-    _tb, _tv, _muaf = globals().get("takim_aksam_hedef", {}).get(T, ("-", "-", "-"))
-    print(f"{takim_gor(T, 30):<32} akşam seçeneği {len(_sec)} hafta | aldı {_al} "
-          f"| taban {_tb} tavan {_tv} muaf {_muaf} "
-          f"| H19B katsayı {gecmis_katsayi.get((T, 'aksam'), 0)}")
-
-# her hafta kaç takım akşamda (akşam talebi kaç takım gerektiriyor)
-for wk in _hafta_ak:
-    _n = [takim_gor(T, 15) for (T, w, g), v in takim_grup.items()
-          if w == wk and g == "aksam" and solver.Value(v)]
-    print(f"  W{wk[1]}: akşamda {len(_n)} takım {_n}")
-
-# amaçta takım akşam cezası ödendi mi
-_ak_ceza = [(e, t) for e, t in zip(amac.etiket, amac) if "takaksam" in str(t)]
-print("takım akşam ceza terimi sayısı (amaçta):", len(_ak_ceza))
-print("durum:", solver.StatusName(status), "| amaç:", solver.ObjectiveValue())
+# KONTROL — takım-hafta: seçilen grup, saat dağılımı, gruptan çıkanlar ve SEBEBİ
+from collections import Counter
+_ad = dict(zip(df_tam["agent_user_code"].astype(str).str.strip(),
+               df_tam["agent_name"].astype(str).str.strip()))
+_ozet = Counter()
+for T, uyeler in takimlar.items():
+    print(f"\n=== {takim_gor(T, 30)}  ({len(uyeler)} üye)")
+    for wk in sorted(haftalar):
+        _g = [g for (T2, w, g), v in takim_grup.items() if T2 == T and w == wk and solver.Value(v)]
+        _g = _g[0] if _g else ("SINIR" if wk == KILIT_HAFTA else "kural yok")
+        sayac, disari = Counter(), []
+        for a in uyeler:
+            _bas = sorted({saat[(ds, v)][0] for ds in haftalar[wk]
+                           if dt.date.fromisoformat(ds).weekday() < 5
+                           for v in gun_vardiyalari[ds]
+                           if (a, ds, v) in x and solver.Value(x[(a, ds, v)])})
+            sayac.update(_bas)
+            _gr = {kurumsal_grup(b) for b in _bas}
+            if _g in TAKIM_GRUPLARI and (_gr - {_g}):
+                if a in prov_agents:                       neden = "provizyoncu"
+                elif _gr - {_g} <= {"ara", "gece"}:        neden = "ara/gece (serbest)"
+                elif not _uye_yapabilir(a, wk, _g):        neden = f"{_g} yapamaz (cezasız)"
+                else:                                      neden = "CEZALI sapma"
+                _ozet[neden] += 1
+                disari.append(f"{_ad.get(a, a)[:18]:<18} {_bas} → {neden}")
+        print(f"  W{wk[1]} grup={_g:<9} saat: {dict(sorted(sayac.items()))}")
+        for d in disari:
+            print("        ", d)
+print("\nÖZET (gruptan çıkan üye-hafta):", dict(_ozet))
