@@ -9746,6 +9746,34 @@ print(f"takim_gun_off: {len(df_takim_gun_off)} (takım, gün) satırı  |  hafta
       f"{MAX_TAKIM_GUN_OFF} aşılan {len(_tgo_asim)} satır, toplam aşım "
       f"{int(_tgo_asim['asim'].sum()) if len(_tgo_asim) else 0} off")
 
+# ── PT ROSTER: ana roster ile aynı görünüm (isim | kod | takım | önceki ay | bu ay | özet)
+_AY_KISA = ['Oca', 'Şub', 'Mar', 'Nis', 'May', 'Haz', 'Tem', 'Ağu', 'Eyl', 'Eki', 'Kas', 'Ara']
+_pt_satir, _pt_kat, _pt_sira = [], {}, []
+for _, _pr in pt_roster.iterrows():
+    _a = _pr["agent"]
+    _pt_sira.append(_a)
+    _r = {"agent_name": _pr["agent_name"], "agent_kod": _a, "takim": _pr["takim"],
+          "hamile_sut": _pr["hamile_sut"]}
+    for _d in _ONC_KOL:                                 # önceki ay (salt okunur), df_onceki'de varsa
+        _kol = f"{_d.day} {_AY_KISA[_d.month - 1]} {DAY_TR[_d.weekday()]}"
+        _m, _kt = _onceki_gorunum(_a, _d)
+        _r[_kol], _pt_kat[(_a, _kol)] = _m, _kt
+    for _c in PLAN_GUNLER:                              # bu ay
+        _d = dt.date.fromisoformat(_c)
+        _kol = f"{_d.day} {DAY_TR[_d.weekday()]}"
+        _v = _pr[_c]
+        if _v in ("izin", "off_t", "off_t2", "off"):
+            _m, _kt = ("İZİN", "izin") if _v == "izin" else (_v.upper(), _v)
+        elif _d in TATIL:
+            _m, _kt = f"RESMİ TATİL MESAİ\n{_v}", "resmi_tatil"
+        else:
+            _m, _kt = _v, "normal"
+        _r[_kol], _pt_kat[(_a, _kol)] = _m, _kt
+    _r["calisma_gun"] = _pr["calisma_gun"]
+    _pt_satir.append(_r)
+pt_roster_xl = (pd.DataFrame(_pt_satir).set_index("agent_name") if _pt_satir
+                else pd.DataFrame())
+
 with pd.ExcelWriter(XLSX_PATH, engine="openpyxl") as _xl:
     roster_xl.to_excel(_xl, sheet_name="roster")
     df_plan_gercek.to_excel(_xl, sheet_name="plan_vs_gerceklesen", index=False)
@@ -9761,8 +9789,8 @@ with pd.ExcelWriter(XLSX_PATH, engine="openpyxl") as _xl:
     df_hs_kapasite.to_excel(_xl, sheet_name="hafta_sonu_kapasite", index=False)
     df_hs_kapasite_ay.to_excel(_xl, sheet_name="hafta_sonu_kapasite", index=False,
                                startrow=len(df_hs_kapasite) + 3)
-    if len(pt_roster):                                  # PT: kişi × gün + Model-1 kova karşılaştırması
-        pt_roster.to_excel(_xl, sheet_name="pt_roster", index=False)
+    if len(pt_roster_xl):                               # PT: kişi × gün + Model-1 kova karşılaştırması
+        pt_roster_xl.to_excel(_xl, sheet_name="pt_roster")
         df_pt_kova.to_excel(_xl, sheet_name="pt_kova", index=False)
     pd.DataFrame([{"gösterim": g, "anlam": d} for g, _k, _c, d in LEJANT]) \
         .to_excel(_xl, sheet_name="LEJANT", index=False)
@@ -9787,6 +9815,22 @@ with pd.ExcelWriter(XLSX_PATH, engine="openpyxl") as _xl:
             _cell.alignment = _WRAP
             if _FILL.get(_kt):
                 _cell.fill = _FILL[_kt]
+
+    if len(pt_roster_xl):                               # pt_roster: ana roster ile aynı biçim
+        _wp = _xl.sheets["pt_roster"]
+        _kol_pt = [_c.value for _c in _wp[1]]
+        for _row in _wp.iter_rows(min_row=1):
+            _a = _pt_sira[_row[0].row - 2] if _row[0].row >= 2 else None
+            for _cell in _row:
+                _cell.border = _BORDER
+                if _a is None:
+                    continue
+                _kt = _pt_kat.get((_a, _kol_pt[_cell.column - 1]))
+                if _kt is None:
+                    continue
+                _cell.alignment = _WRAP
+                if _FILL.get(_kt):
+                    _cell.fill = _FILL[_kt]
 
     # takim_adalet / adalet_kisi / ingilizceci: akşam turuncu, gece mavi,
     # ⚠ kırmızı, ↓ sarı, ORTALAMA satırı gri+kalın
