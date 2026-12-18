@@ -373,7 +373,12 @@ INGILIZCE = {
     'W_EKSIK_HAFTA_ICI': 1000,
     'W_EKSIK_HAFTA_SONU': 300,
     'W_YANLIS_GUN': 300,     # başka modelin gece gününde gece çalışan her İngilizceci
-    'W_ARDISIK_GECE': 200,   # aynı İngilizceci arka arkaya 2 hafta gece (önceki ayın son haftası dahil)
+    'W_ARDISIK_GECE': 800,   # aynı İngilizceci arka arkaya 2 hafta gece (önceki ayın son haftası dahil);
+                             #   < W_EKSIK_HAFTA_ICI → gece boş kalacaksa yine gidebilir (son çare)
+    # GECE HAFTASI (H14F h): hafta içi gece İngilizcecisi Cmt'de gece ya da off, Pazar gecesine
+    # girmez; Cmt gecesini önce o alır (alamazsa W_CMT_GECE ceza, başkası girer).
+    'gece_hafta_kurali': True,
+    'W_CMT_GECE': 300,
     'W_AKSAM_BONUS': 5,      # akşamda aksam_min üstü bonus kişi eksikse (gün başına; küçük tut)
     'W_FAZLA_GECE': 50,      # bu modelin gece gününde gece_min ÜSTÜ her İngilizceci
                              #   (İngilizceci normal gece nöbetçisi gibi harcanmasın)
@@ -2970,6 +2975,8 @@ else:
 # Haftalık takım akşam kuralı + aylık takım tavanı H19H'de (takım seçimine bağlı).
 # Hafta içi takım bağı H19'da: sabah takımındaki İngilizceci sabah_saat'e, her
 # İngilizceci geceye cezasız ayrılabilir; akşam takımındaki sabaha geçemez.
+#   (h) GECE HAFTASI (gece_hafta_kurali): hafta içi gece İngilizcecisi → Cmt gece ya da off
+#       (SERT), Pazar gecesine girmez (SERT), Cmt gecesini önce o alır (YUMUŞAK W_CMT_GECE).
 # Muafiyetler: H14C lokasyon + takım tavanı (bu hücreden önce), H16D (sonra).
 def _eng_kalem(ds, v):
     """(gün, vardiya) İngilizceci tabanında hangi kaleme sayılır: sabah / aksam / gece / None."""
@@ -3093,6 +3100,38 @@ if eng_agents:
                 amac.append(_E["W_ARDISIK_GECE"] * _g1)
                 _eng_ardisik_n += 1
 
+    # (h) gece haftası: hafta içi gece İngilizcecisi Cmt gecesini de alsın
+    _eng_gh_n, _eng_cmt_n, _kt_eng_gh = 0, 0, []
+    if _E.get("gece_hafta_kurali"):
+        for a in eng_agents:
+            for wk, gunler in sorted(haftalar.items()):
+                _hi_g = [x[(a, ds, v)] for ds in gunler if dt.date.fromisoformat(ds).weekday() < 5
+                         for v in gun_vardiyalari[ds]
+                         if (a, ds, v) in x and _eng_kalem(ds, v) == "gece"]
+                if not _hi_g:
+                    continue
+                _g = model.NewBoolVar(f"enggh_{a}_{wk[0]}{wk[1]}")    # hafta içi gece İngilizcecisi
+                model.AddMaxEquality(_g, _hi_g)
+                _eng_gh_n += 1
+                for ds in gunler:
+                    _wd = dt.date.fromisoformat(ds).weekday()
+                    for v in gun_vardiyalari[ds]:
+                        if (a, ds, v) not in x:
+                            continue
+                        _gece = _eng_kalem(ds, v) == "gece"
+                        if (_wd == 5 and not _gece) or (_wd == 6 and _gece):
+                            _kt_eng_gh.append(model.Add(x[(a, ds, v)] + _g <= 1))   # Cmt gündüz / Pzr gece yok
+                _ct = [ds for ds in gunler if dt.date.fromisoformat(ds).weekday() == 5
+                       and ENG_GECE_GUN.get(ds) == QUEUE]
+                if _ct:                                             # Cmt gecesini önce o alır
+                    _cg = [x[(a, ds, v)] for ds in _ct for v in gun_vardiyalari[ds]
+                           if (a, ds, v) in x and _eng_kalem(ds, v) == "gece"]
+                    _m = model.NewBoolVar(f"engcmt_{a}_{wk[0]}{wk[1]}")
+                    model.Add(_m >= _g - sum(_cg))
+                    amac.append(_E["W_CMT_GECE"] * _m)
+                    _eng_cmt_n += 1
+        _tes_ekle("H14F_ingilizceci_gece_hafta", *_kt_eng_gh)
+
     # ── RAPOR ────────────────────────────────────────────────────────
     print("=" * 100)
     print(f"H14F — İNGİLİZCECİ  ({len(eng_agents)} agent)")
@@ -3115,6 +3154,9 @@ if eng_agents:
     print(f"  gece tavanı [SERT]: her gece ≤{_E.get('gece_max')} İngilizceci  |  "
           f"{len(_kt_eng_gmax)} gün kısıtlı" if _E.get("gece_max") is not None
           else "  gece tavanı: KAPALI (gece_max=None)")
+    print(f"  gece haftası: {_eng_gh_n} (agent,hafta) — Cmt gece ya da off + Pazar gecesi yok [SERT], "
+          f"Cmt gecesi önceliği {_eng_cmt_n} terim (ağ. {_E.get('W_CMT_GECE')})"
+          if _E.get("gece_hafta_kurali") else "  gece haftası kuralı: KAPALI")
     if _eng_kurulamadi:
         print(f"  ⚠ {len(_eng_kurulamadi)} (gün,kalem)'de açık vardiya YOK → taban kurulamadı:")
         for ds, _k in _eng_kurulamadi[:10]:
