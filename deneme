@@ -7575,17 +7575,23 @@ print("=" * 78)
 # Burada her (gün,vardiya) için talep vs atanan ve sapma görülür.
 satir = []
 for (ds, v), kisi in talep.items():
-    atanan = 0
+    atanan = 0                                    # H10 ile aynı ölçü
+    _eng_ek = 0                                   # gece İngilizceci: ihtiyaca sayılmayan ek kişi
+    _eng_disi = (INGILIZCE.get("gece_coverage_disi") and eng_agents
+                 and saat[(ds, v)][0] in GECE_BASLANGIC)
     for a in AGENTS:
         if (a, ds, v) in x and solver.Value(x[(a, ds, v)]) == 1:
-            atanan += 1
+            if _eng_disi and a in eng_agents:
+                _eng_ek += 1
+            else:
+                atanan += 1
     bas, bit = saat[(ds, v)]
     _mip = mip_ihtiyac.get((ds, v), kisi)
     _eks = max(0, kisi - atanan)
     _eks_cek = max(0, _mip - atanan)
     satir.append({"tarih": ds, "vardiya": v, "saat": f"{bas}-{bit}",
                   "talep": kisi, "mip_ihtiyac": _mip, "surplus": kisi - _mip,
-                  "atanan": atanan, "fark": atanan - kisi,
+                  "atanan": atanan, "ingilizceci_ek": _eng_ek, "fark": atanan - kisi,
                   "eksik_surplus": _eks - _eks_cek, "eksik_cekirdek": _eks_cek})
 
 df_cov = pd.DataFrame(satir)                    # tüm kovaların talep/atanan/fark detayı
@@ -7598,6 +7604,8 @@ _hs25 = df_cov["tarih"].map(lambda d: dt.date.fromisoformat(d).weekday() >= 5)
 print(f"  EKSİK dağılımı: hafta sonu -{int(df_cov.loc[_hs25, 'eksik_cekirdek'].sum())}  |  "
       f"hafta içi surplus'tan -{int(df_cov.loc[~_hs25, 'eksik_surplus'].sum())}  |  "
       f"hafta içi MIP ihtiyacından (çekirdek) -{int(df_cov.loc[~_hs25, 'eksik_cekirdek'].sum())}")
+if df_cov["ingilizceci_ek"].sum():
+    print(f"  gece İngilizceci ek kişi (atanan'a dahil DEĞİL): {int(df_cov['ingilizceci_ek'].sum())} kişi-gece")
 print("en çok sapan 12 kova:")
 print(df_cov.reindex(df_cov["fark"].abs().sort_values(ascending=False).index)
       .head(12).to_string(index=False))
@@ -7674,11 +7682,10 @@ _zorunlu_hs = sum(_coverage_alt_sinir(ds, _v, k) for (ds, _v), k in talep.items(
                   and dt.date.fromisoformat(ds) not in TATIL)
 # FİİLEN atanan — df_cov'dan (tahmin YOK, çözümün kendi sayısı)
 _cov_d = df_cov["tarih"].map(dt.date.fromisoformat)
-_at_hs  = int(df_cov.loc[(_cov_d.map(lambda d: d.weekday() >= 5))
-                         & (~_cov_d.isin(TATIL)), "atanan"].sum())
-_at_tat = int(df_cov.loc[_cov_d.isin(TATIL), "atanan"].sum())
-_at_hi  = int(df_cov.loc[(_cov_d.map(lambda d: d.weekday() < 5))
-                         & (~_cov_d.isin(TATIL)), "atanan"].sum())
+_cov_kisi = df_cov["atanan"] + df_cov["ingilizceci_ek"]     # çalışan herkes (gece İngilizceci dahil)
+_at_hs  = int(_cov_kisi[(_cov_d.map(lambda d: d.weekday() >= 5)) & (~_cov_d.isin(TATIL))].sum())
+_at_tat = int(_cov_kisi[_cov_d.isin(TATIL)].sum())
+_at_hi  = int(_cov_kisi[(_cov_d.map(lambda d: d.weekday() < 5)) & (~_cov_d.isin(TATIL))].sum())
 # hafta sonunun MESAİ / NORM kırılımı — roster_2 (H22) ile BİREBİR aynı ölçü.
 # E (hafta sonu çalışma) = mesai_gun + norm_gun kimliği H22'de kanıtlı:
 #   mesai = max(0, E − borç),  norm = min(E, borç)   → toplamı her zaman E
@@ -8319,15 +8326,22 @@ print(f"TABLO A (takım kırılımı): {len(df_takim_detay)} satır")
 print(df_takim_detay.head(20).to_string(index=False))
 
 # --- TABLO B: gün × vardiya → ihtiyaç vs gerçekleşen (takımsız, tekil) ---
+# gerceklesen: çalışan herkes | ingilizceci_ek: gecede ihtiyaca sayılmayan İngilizceci
+# fark: İngilizceci ek hariç (H10/H25 ile aynı ölçü)
 satir = []
 for (ds, v), kisi in talep.items():
     atanan = 0
+    _eng_ek = 0
+    _eng_disi = (INGILIZCE.get("gece_coverage_disi") and eng_agents
+                 and saat[(ds, v)][0] in GECE_BASLANGIC)
     for a in AGENTS:
         if (a, ds, v) in x and solver.Value(x[(a, ds, v)]) == 1:
             atanan += 1
+            _eng_ek += int(bool(_eng_disi) and a in eng_agents)
     bas, bit = saat[(ds, v)]
     satir.append({"tarih": ds, "vardiya": v, "saat": f"{bas}-{bit}",
-                  "ihtiyac": kisi, "gerceklesen": atanan, "fark": atanan - kisi})
+                  "ihtiyac": kisi, "gerceklesen": atanan, "ingilizceci_ek": _eng_ek,
+                  "fark": atanan - _eng_ek - kisi})
 df_vardiya = pd.DataFrame(satir).sort_values(["tarih", "vardiya"])
 print(f"\nTABLO B (vardiya bazında, takımsız): {len(df_vardiya)} satır")
 print(df_vardiya.head(20).to_string(index=False))
@@ -9884,7 +9898,8 @@ roster_xl = pd.DataFrame(_satirlar).set_index("agent_name")
 #                   takım ve mesai kuralları gerçek kapasiteyi daha da düşürür.
 _hsk_gun = [ds for ds in PLAN_GUNLER if dt.date.fromisoformat(ds).weekday() >= 5]
 _hsk_cift = {g: (c, p) for c, p in hs_ciftleri for g in (c, p)}
-_hsk_at = df_cov.groupby("tarih")["atanan"].sum().to_dict() if len(df_cov) else {}
+_hsk_at = ((df_cov["atanan"] + df_cov["ingilizceci_ek"]).groupby(df_cov["tarih"]).sum().to_dict()
+           if len(df_cov) else {})                # çalışan herkes (gece İngilizceci dahil)
 _hsk_yaz = {ds: {a for a in AGENTS
                  if any(_kova_calisabilir(a, ds, v) for v in gun_vardiyalari.get(ds, []))}
             for ds in _hsk_gun}
