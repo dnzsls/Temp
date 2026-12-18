@@ -6266,14 +6266,19 @@ else:
 #            ve vardiyası oradan devam eder; YOKSA o PT için bu kontroller ay içiyle sınırlı.
 # Hamile/süt PT → H22P (çözümden sonra).
 
+def _pt_flg(row, col):
+    """PT satırında bayrak 1 mi (H7'nin _b'si sonraki hücrelerde eziliyor → kendi kopyası)."""
+    return pd.to_numeric(row.get(col, 0), errors="coerce") == 1
+
+
 def _pt_kapali(row):
     """PT kişinin çalışamayacağı günler: izin/off_t/off_t2, tekrarlı izin, idari/doğum, (hamile/süt) h.sonu."""
     code = row["agent_user_code"]
     kap = set(tip_map.get(code, {}))
-    if _b(row, "idari_izinli_flg") or _b(row, "dogum_izni_flg"):
+    if _pt_flg(row, "idari_izinli_flg") or _pt_flg(row, "dogum_izni_flg"):
         kap |= GUN_SET
     for flg, wd in HAFTAICI_IZIN_FLG.items():
-        if _b(row, flg):
+        if _pt_flg(row, flg):
             kap |= gunluk_izin[wd]
     if row["hs_calisamaz"]:
         kap |= {d for d in GUN_SET if d.weekday() >= 5}
