@@ -1,26 +1,88 @@
-import pickle
-pickle.dump(df_tam[df_tam["agent_user_code"].astype(str).str.strip().isin(eng_agents)]
-            [["agent_user_code", "agent_name"]],
-            open(f"eng_kitle_{AY_YIL}_{AY_AY:02d}.pkl", "wb"))
-print(len(eng_agents), "kitle İngilizcecisi yazıldı")
+# ── İNGİLİZCECİ DÖNGÜSÜ: kitle + gold birleşik kontrol (gold notebook'unda, H31'den sonra) ──
+import pickle, datetime as dt, pandas as pd
 
+KITLE_PKL = f"agent_cov_kitle_{AY_YIL}_{AY_AY:02d}.pkl"
+GOLD_PKL  = f"agent_cov_gp_gold_{AY_YIL}_{AY_AY:02d}.pkl"
+ENG_KITLE = f"eng_kitle_{AY_YIL}_{AY_AY:02d}.pkl"          # kitle notebook'unda yazılan liste
 
-
-
-
-_ham = df_agents.assign(agent_user_code=df_agents["agent_user_code"].astype(str).str.strip())
-_eng = _ham[pd.to_numeric(_ham[INGILIZCE["flag_kol"]], errors="coerce").fillna(0) == 1]
-_ad = dict(zip(_eng["agent_user_code"], _eng["agent_name"]))
-
-
-
-
-
+# 1) iki modelin atamaları + İngilizceci listesi (gold: df_agents, kitle: eng_kitle dosyası)
+_at = pd.concat([pickle.load(open(KITLE_PKL, "rb"))["atama"].assign(kuyruk="kitle"),
+                 pickle.load(open(GOLD_PKL, "rb"))["atama"].assign(kuyruk="gold")], ignore_index=True)
 _ham = df_agents.assign(agent_user_code=df_agents["agent_user_code"].astype(str).str.strip())
 _eng = _ham[pd.to_numeric(_ham[INGILIZCE["flag_kol"]], errors="coerce").fillna(0) == 1] \
           .assign(line_based_main_group="gold_cagrilar")
-_ek = pickle.load(open(f"eng_kitle_{AY_YIL}_{AY_AY:02d}.pkl", "rb")) \
-          .assign(line_based_main_group="kitle_cagrilar")
+_ek = pickle.load(open(ENG_KITLE, "rb")).assign(line_based_main_group="kitle_cagrilar")
 _ek["agent_user_code"] = _ek["agent_user_code"].astype(str).str.strip()
 _eng = pd.concat([_eng[["agent_user_code", "agent_name", "line_based_main_group"]], _ek])
 _ad = dict(zip(_eng["agent_user_code"], _eng["agent_name"]))
+_at["agent"] = _at["agent"].astype(str).str.strip()
+e = _at[_at["agent"].isin(_ad)].copy()
+e["ad"] = e["agent"].map(_ad)
+e["bas"] = e["saat"].str[:5]
+print(f"İngilizceci: {len(_ad)} kişi ({_eng['line_based_main_group'].value_counts().to_dict()})  |  "
+      f"atama {len(e)} (kitle {int((e.kuyruk == 'kitle').sum())}, gold {int((e.kuyruk == 'gold').sum())})")
+
+# 2) 30 dk hatta olan İngilizceci (gece yarısını aşan kısım ertesi güne yazılır)
+def _dk(t):
+    s, d = t.split(":"); return int(s) * 60 + int(d)
+hat = {}
+for r in e.itertuples():
+    b, s = r.saat.split("-")
+    b, s = _dk(b), _dk(s)
+    s = s + 1440 if s <= b else s
+    d0 = dt.date.fromisoformat(str(r.tarih)[:10])
+    for m in range(b, s, 30):
+        k = (d0 + dt.timedelta(days=m // 1440), m % 1440)
+        hat.setdefault(k, []).append(r.kuyruk[0].upper())
+
+def _sinif(b):
+    return "gece" if b == "00:00" else ("sabah" if b <= "10:30" else ("akşam" if b >= "15:00" else "ara"))
+e["tip"] = e["bas"].map(_sinif)
+
+# 3) gün tablosu: kim nerede + 24 saatte boş kalan aralıklar
+satir = []
+for ds in sorted(e["tarih"].astype(str).str[:10].unique()):
+    d = dt.date.fromisoformat(ds)
+    g = e[e["tarih"].astype(str).str[:10] == ds]
+    def _yaz(t):
+        x = g[g.tip == t]
+        return ", ".join(f"{a.split()[0]}({q[0].upper()})" for a, q in zip(x.ad, x.kuyruk)) or "—"
+    bos, ac = [], None
+    for m in range(0, 1440, 30):
+        if not hat.get((d, m)):
+            ac = m if ac is None else ac
+        elif ac is not None:
+            bos.append(f"{ac // 60:02d}:{ac % 60:02d}-{m // 60:02d}:{m % 60:02d}"); ac = None
+    if ac is not None:
+        bos.append(f"{ac // 60:02d}:{ac % 60:02d}-24:00")
+    satir.append({"tarih": ds, "gün": DAY_TR[d.weekday()], "rotasyon": ENG_GECE_GUN.get(ds) or "-",
+                  "gece": _yaz("gece"), "sabah": _yaz("sabah"), "ara": _yaz("ara"),
+                  "akşam": _yaz("akşam"), "boş saat": " ".join(bos) or "✓"})
+df_eng_gun = pd.DataFrame(satir)
+pd.set_option("display.width", 250); pd.set_option("display.max_colwidth", 60)
+print("\n(K)=kitle (G)=gold")
+print(df_eng_gun.to_string(index=False))
+
+# 4) gece haftası: hafta içi gececi Cmt gecesini aldı mı, Pazar kim, üst üste hafta
+g = e[e.tip == "gece"].copy()
+g["d"] = pd.to_datetime(g["tarih"].astype(str).str[:10])
+g["hafta"] = g["d"].dt.isocalendar().week
+g["wd"] = g["d"].dt.weekday
+gh = []
+for hf, x in g.groupby("hafta"):
+    hi = sorted(set(x[x.wd < 5].ad))
+    cmt, pzr = sorted(set(x[x.wd == 5].ad)), sorted(set(x[x.wd == 6].ad))
+    gh.append({"hafta": f"W{hf}", "hafta içi gececi": ", ".join(hi) or "—",
+               "Cmt gece": ", ".join(cmt) or "BOŞ", "Pzr gece": ", ".join(pzr) or "BOŞ",
+               "Cmt = hafta içi gececi": "✓" if cmt and set(cmt) <= set(hi) else "✗"})
+df_eng_gece = pd.DataFrame(gh)
+df_eng_gece["önceki haftayla aynı kişi"] = [
+    ", ".join(sorted(set(a.split(", ")) & set(b.split(", ")) - {"—"})) or "—"
+    for a, b in zip(df_eng_gece["hafta içi gececi"], [""] + list(df_eng_gece["hafta içi gececi"][:-1]))]
+print("\nGECE HAFTASI")
+print(df_eng_gece.to_string(index=False))
+
+# 5) kişi başı: kaç gün gece / sabah / akşam
+print("\nKİŞİ BAŞI GÜN")
+print(e.pivot_table(index=["ad", "kuyruk"], columns="tip", values="tarih", aggfunc="count",
+                    fill_value=0).to_string())
