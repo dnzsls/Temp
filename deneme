@@ -1,12 +1,26 @@
-import os, time
-for _q, _f in (("kitle", KITLE_PKL), ("gold", GOLD_PKL)):
-    _p = pickle.load(open(_f, "rb"))
-    _a = _p["atama"].copy()
-    _a["agent"] = _a["agent"].astype(str).str.strip()
-    _g1 = _a[_a["tarih"].astype(str).str[:10] == PLAN_GUNLER[0]]
-    print(f"\n== {_q}: {os.path.abspath(_f)}")
-    print(f"   üretim {_p['meta']['uretim']}  |  dosya saati {time.ctime(os.path.getmtime(_f))}  |  durum {_p['meta']['durum']}")
-    print(f"   1. gün atama {len(_g1)}  |  gece başlangıçlı (00/24):")
-    print(_g1[_g1["saat"].str[:2].isin(["00", "24"])].assign(ing=lambda d: d["agent"].isin(_ad)).to_string(index=False))
-    print(f"   1. gün İngilizceci satırları:")
-    print(_g1[_g1["agent"].isin(_ad)].to_string(index=False))
+import pickle
+pickle.dump(df_tam[df_tam["agent_user_code"].astype(str).str.strip().isin(eng_agents)]
+            [["agent_user_code", "agent_name"]],
+            open(f"eng_kitle_{AY_YIL}_{AY_AY:02d}.pkl", "wb"))
+print(len(eng_agents), "kitle İngilizcecisi yazıldı")
+
+
+
+
+
+_ham = df_agents.assign(agent_user_code=df_agents["agent_user_code"].astype(str).str.strip())
+_eng = _ham[pd.to_numeric(_ham[INGILIZCE["flag_kol"]], errors="coerce").fillna(0) == 1]
+_ad = dict(zip(_eng["agent_user_code"], _eng["agent_name"]))
+
+
+
+
+
+_ham = df_agents.assign(agent_user_code=df_agents["agent_user_code"].astype(str).str.strip())
+_eng = _ham[pd.to_numeric(_ham[INGILIZCE["flag_kol"]], errors="coerce").fillna(0) == 1] \
+          .assign(line_based_main_group="gold_cagrilar")
+_ek = pickle.load(open(f"eng_kitle_{AY_YIL}_{AY_AY:02d}.pkl", "rb")) \
+          .assign(line_based_main_group="kitle_cagrilar")
+_ek["agent_user_code"] = _ek["agent_user_code"].astype(str).str.strip()
+_eng = pd.concat([_eng[["agent_user_code", "agent_name", "line_based_main_group"]], _ek])
+_ad = dict(zip(_eng["agent_user_code"], _eng["agent_name"]))
