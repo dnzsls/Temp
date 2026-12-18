@@ -7179,9 +7179,26 @@ for _, row in df_pt.iterrows():
             _r[ds] = tip_map.get(a, {}).get(d, "izin")
         else:
             _r[ds] = "off"
+    # özet: ana roster kolonlarıyla aynı adlar (PT'de mesai/norm yok; off_t PT'de hep verilir)
+    _gv = [_r[ds] for ds in PLAN_GUNLER]
     _r["calisma_gun"] = sum(1 for ds in PLAN_GUNLER if (a, ds) in _pt_hucre)
+    _r["hafta_sonu_gun"] = sum(1 for ds in PLAN_GUNLER if (a, ds) in _pt_hucre
+                               and dt.date.fromisoformat(ds).weekday() >= 5)
+    _r["resmi_tatil_gun"] = sum(1 for ds in PLAN_GUNLER if (a, ds) in _pt_hucre
+                                and dt.date.fromisoformat(ds) in TATIL)
+    _r["off_gun"] = _gv.count("off")
+    _r["izin_gun"] = _gv.count("izin")
+    _r["off_t2_gun"] = _gv.count("off_t2")
+    _r["off_t_gun"] = _gv.count("off_t")
+    if TASIMA_GUNLER and onceki_calisti:              # önceki ay (sınır haftası) — veri yoksa boş
+        _r["onceki_calisma_gun"] = onceki_gun.get(a)
+        _r["onceki_off_gun"] = onceki_off.get(a)
+        _r["onceki_izin_gun"] = onceki_izin.get(a)
+        _r["onceki_offt_gun"] = onceki_offt.get(a)
     _pt_rows.append(_r)
 pt_roster = pd.DataFrame(_pt_rows)
+PT_OZET_KOL = [c for c in pt_roster.columns
+               if c not in PLAN_GUNLER and c not in ("agent", "agent_name", "takim", "hamile_sut")]
 if len(pt_roster):
     pt_roster = pt_roster.sort_values(["hamile_sut", "takim", "agent"]).reset_index(drop=True)
     print(f"PT roster: {len(pt_roster)} kişi × {len(PLAN_GUNLER)} gün  |  kişi başı çalışma "
@@ -9782,7 +9799,8 @@ for _, _pr in pt_roster.iterrows():
         else:
             _m, _kt = _v, "normal"
         _r[_kol], _pt_kat[(_a, _kol)] = _m, _kt
-    _r["calisma_gun"] = _pr["calisma_gun"]
+    for _k in PT_OZET_KOL:                              # çalışma / h.sonu / off / izin + önceki ay
+        _r[_k] = _pr[_k]
     _pt_satir.append(_r)
 pt_roster_xl = (pd.DataFrame(_pt_satir).set_index("agent_name") if _pt_satir
                 else pd.DataFrame())
