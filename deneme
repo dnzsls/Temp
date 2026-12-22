@@ -798,6 +798,8 @@ PT = {
     "vardiyalar": ["09:00-13:00", "10:00-14:00", "11:00-15:00", "12:00-16:00",
                    "13:00-17:00", "17:00-21:00", "19:00-23:00", "20:00-00:00"],
     "hamile_son_bitis": "20:00",                          # hamile/süt PT en geç bu saatte biter
+    "kisa_dinlenme_saat": 14,                             # ardışık iki gün arası bundan az dinlenme → ceza
+    "W_KISA_DINLENME": 150,                               # her kısa geçiş (ör. Cum 19-23 → Cmt 10:00); 11 saat sert kalır
 }
 
 # ════════════════════════════════════════════════════════════════════════
@@ -6399,6 +6401,8 @@ if PT.get("enabled") and len(df_pt):
         return sum(xp[(p, ds, v)] for v in PT_VARDIYALAR if (p, ds, v) in xp)
 
     n_pt = {"gun": 0, "hafta": 0, "7gun": 0, "11s": 0, "onceki": 0}
+    _pt_kisa = []                                    # kısa dinlenme (11..14 saat) ceza değişkenleri
+    _KISA_DK = PT.get("kisa_dinlenme_saat", 0) * 60
     _kt_pt = []                                      # TESHIS_MODU: PT sert kuralları
     for p in pt_model:
         for ds in PLAN_GUNLER:                       # (1) günde ≤1 vardiya
@@ -6462,14 +6466,23 @@ if PT.get("enabled") and len(df_pt):
                     _kt_pt.append(model.Add(sum(_pt_gun(p, ds) for ds in _p7) <= max(0, 6 - _o)))
                     n_pt["7gun"] += 1
         for ds1, ds2 in ardisik:                     # (4) 11 saat dinlenme (H15 ile aynı hesap)
+            _z = None                                # bu gün çifti için tek kısa dinlenme göstergesi
             for v1 in PT_VARDIYALAR:
                 if (p, ds1, v1) not in xp:
                     continue
                 b1_abs = bitis_abs(*v1.split("-"))
                 for v2 in PT_VARDIYALAR:
-                    if (p, ds2, v2) in xp and bas_dakika(v2.split("-")[0]) + 1440 - b1_abs < DINLENME:
+                    if (p, ds2, v2) not in xp:
+                        continue
+                    _ara = bas_dakika(v2.split("-")[0]) + 1440 - b1_abs
+                    if _ara < DINLENME:
                         _kt_pt.append(model.Add(xp[(p, ds1, v1)] + xp[(p, ds2, v2)] <= 1))
                         n_pt["11s"] += 1
+                    elif _ara < _KISA_DK:                # akşamdan sabaha kısa geçiş → yumuşak ceza
+                        if _z is None:
+                            _z = model.NewBoolVar(f"ptkisa_{p}_{ds2}".replace(":", ""))
+                            _pt_kisa.append(_z)
+                        model.Add(_z >= xp[(p, ds1, v1)] + xp[(p, ds2, v2)] - 1)
         _sv = onceki_son_vardiya.get(p)              # (4b) önceki ayın son günü → ayın 1'i
         if _sv and _vardiya_parse(_sv):
             _b1 = bitis_abs(*_vardiya_parse(_sv))
@@ -6477,6 +6490,8 @@ if PT.get("enabled") and len(df_pt):
                 if (p, AY_ILK.isoformat(), v2) in xp and bas_dakika(v2.split("-")[0]) + 1440 - _b1 < DINLENME:
                     _kt_pt.append(model.Add(xp[(p, AY_ILK.isoformat(), v2)] == 0))
                     n_pt["11s"] += 1
+                elif (p, AY_ILK.isoformat(), v2) in xp and bas_dakika(v2.split("-")[0]) + 1440 - _b1 < _KISA_DK:
+                    _pt_kisa.append(xp[(p, AY_ILK.isoformat(), v2)])   # önceki ayın son günü → kısa geçiş
 
     # (5) PT kovası: atanan + eksik − fazla = Model-1 kişi (yumuşak; hafta sonu ağır)
     _pt_sapma, _pt_sapma_hs = [], []
@@ -6498,9 +6513,12 @@ if PT.get("enabled") and len(df_pt):
         amac.append(PT["W_PT_KOVA"] * sum(_pt_sapma))
     if _pt_sapma_hs:
         amac.append(PT["W_PT_KOVA_HS"] * sum(_pt_sapma_hs))
+    if _pt_kisa and PT.get("W_KISA_DINLENME"):
+        amac.append(PT["W_KISA_DINLENME"] * sum(_pt_kisa))
     print(f"PT (aynı modelde): {len(pt_model)} kişi, {len(xp)} değişken  |  sert: günde ≤1, "
           f"hafta içi tek vardiya + tam {PT['hafta_gun']} gün ({n_pt['hafta']} kişi-hafta), 7 gün "
-          f"({n_pt['7gun']}), 11 saat ({n_pt['11s']} çift)  |  kova sapması h.içi {PT['W_PT_KOVA']} / h.sonu {PT['W_PT_KOVA_HS']}  "
+          f"({n_pt['7gun']}), 11 saat ({n_pt['11s']} çift)  |  kısa dinlenme <{PT.get('kisa_dinlenme_saat')} saat "
+          f"{len(_pt_kisa)} çift (ceza {PT.get('W_KISA_DINLENME')})  |  kova sapması h.içi {PT['W_PT_KOVA']} / h.sonu {PT['W_PT_KOVA_HS']}  "
           f"|  önceki ay verisi {sum(1 for p in pt_model if p in onceki_calisti)}/{len(pt_model)} PT "
           f"(sınır haftası vardiya kilidi {n_pt['onceki']})  "
           f"|  hamile/süt PT {int(df_pt['hs_calisamaz'].sum())} → H22P")
@@ -7270,6 +7288,13 @@ if len(df_pt):
     print(f"  Model-1 PT kovası {int(df_pt_kova['model1_kisi'].sum())} kişi-gün  |  model koydu "
           f"{int(df_pt_kova['yerlesen'].sum())} + hamile/süt {int(df_pt_kova['hamile_sut'].sum())}  |  eksik {int((-df_pt_kova['fark']).clip(lower=0).sum())}  "
           f"fazla {int(df_pt_kova['fark'].clip(lower=0).sum())}")
+    _pk = {(q["agent"], q["tarih"]): q["saat"] for q in pt_atama}   # kısa dinlenme sayımı (çözümden)
+    _kisa_cozum = [(a, ds2, _pk[(a, ds1)], _pk[(a, ds2)]) for (a, ds1) in _pk for _d1, ds2 in ardisik
+                   if _d1 == ds1 and (a, ds2) in _pk
+                   and bas_dakika(_pk[(a, ds2)].split("-")[0]) + 1440 - bitis_abs(*_pk[(a, ds1)].split("-"))
+                   < PT.get("kisa_dinlenme_saat", 0) * 60]
+    print(f"  kısa dinlenme (<{PT.get('kisa_dinlenme_saat')} saat) kalan geçiş: {len(_kisa_cozum)}"
+          + (f"  örnek: {_kisa_cozum[:5]}" if _kisa_cozum else ""))
     _ak = df_pt_kova[df_pt_kova["fark"] != 0]
     if len(_ak):
         print("  kovadan sapan (ilk 8):")
