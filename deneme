@@ -175,7 +175,7 @@ GİRDİLER (hepsi GERÇEK — dummy yok):
        dogum_izni_flg         1 → tüm ay müsait değil
        hamile_flg             1 → hafta sonu/tatil yok (sonraki adım)
        sut_izni_flg           1 → ≤20:00 + 2sa eksik + mesai yok (sonraki adım)
-       kismi_calisan_flg      1 → PART-TIME, ÇIKARILIR (haftaiçi planlamada yok)
+       kismi_calisan_flg      1 → PART-TIME: tam zamanlı listesine girmez; H20P (model) / H22P (hamile/süt)
   3) df_off     : özel off tablosu (SQL'den DataFrame). Kolonlar:
        agent_user_code, agent_name, teamleader_name,
        off_talebi, off_talebi_desc,
@@ -701,6 +701,22 @@ PROVIZYON = {
 }
 
 # ════════════════════════════════════════════════════════════════════════
+# ══ PART-TIME (H20P + H22P)
+# ════════════════════════════════════════════════════════════════════════
+# H.sonu çalışan PT → ANA MODELDE (H20P), Model-1'in PT kovalarına; hafta içi tek vardiya.
+# Hamile/süt PT     → çözümden sonra (H22P); h.sonu yok, hafta içi tek SABAH vardiyası,
+#                     vardiya ve günler slot açığına göre (Erlang ham − atanan).
+PT = {
+    "enabled": True,
+    "hafta_gun": 5,                                       # tam haftada PT çalışma günü
+    "W_PT_KOVA": 100,                                     # hafta içi PT kovasından eksik/fazla her kişi
+    "W_PT_KOVA_HS": 500,                                  # hafta sonu PT kovası (öncelikli → daha ağır)
+    "vardiyalar": ["09:00-13:00", "10:00-14:00", "11:00-15:00", "12:00-16:00",
+                   "13:00-17:00", "17:00-21:00", "19:00-23:00", "20:00-00:00"],
+    "hamile_son_bitis": "20:00",                          # hamile/süt PT en geç bu saatte biter
+}
+
+# ════════════════════════════════════════════════════════════════════════
 # ══ ÇÖZÜCÜ / TEŞHİS (H21)
 # ════════════════════════════════════════════════════════════════════════
 COZUM_CEKIRDEK = 16            # paralel arama işçisi. Sunucunun FİZİKSEL çekirdek sayısını
@@ -840,8 +856,9 @@ if plani_olan:
 
 # %% [HÜCRE 2] — PLANLAMAYI TEMİZ TALEP TABLOSUNA ÇEVİR ────────────────
 # Pickle'daki iç içe sözlüğü tidy DataFrame'e çevir: her satır = gün × inhouse
-# vardiya. Outsource / part_time atılır (modelin işi değil).
+# vardiya. Outsource atılır. Part-time kovaları ayrı tabloya (df_pt_talep) → H20P.
 satirlar = []
+pt_satirlar = []           # Model-1 PT kovaları: gün × PT vardiya × kişi
 for ds in sorted(results.keys()):
     r = results.get(ds)
     if not r or QUEUE not in r or not r[QUEUE]:
@@ -854,6 +871,15 @@ for ds in sorted(results.keys()):
     _s1_asg = _s1.get("assignments") if _s1 else None
     for shift, kisi in mi.get("assignments", {}).items():
         info = sc.get(shift, {})
+        if kisi > 0 and info.get("company") == "part_time":
+            _dp = dt.date.fromisoformat(ds)
+            _pb = str(info.get("start"))[:5]
+            _pe = str(info.get("end"))[:5].replace("24:00", "00:00")
+            pt_satirlar.append({
+                "tarih": ds, "gun": DAY_TR[_dp.weekday()],
+                "hafta_sonu": int(_dp.weekday() > 4), "vardiya": f"{_pb}-{_pe}",
+                "kod": shift, "baslangic": _pb, "bitis": _pe, "kisi": int(kisi),
+            })
         if kisi <= 0 or info.get("company") != "inhouse":
             continue
         d = dt.date.fromisoformat(ds)
@@ -887,6 +913,17 @@ else:
     print("  ⚠ pickle'da mip_info_stage1 YOK → surplus ayrımı yapılamıyor, "
           "tüm talep MIP ihtiyacı sayıldı (W_EKSIK_SURPLUS etkisiz)")
 print(df_talep.head(8).to_string(index=False))
+
+# PT kovaları (Model-1) — kim nereye: H22P
+df_pt_talep = pd.DataFrame(pt_satirlar, columns=["tarih", "gun", "hafta_sonu", "vardiya", "kod",
+                                                 "baslangic", "bitis", "kisi"])
+if len(df_pt_talep):
+    _ptg = df_pt_talep.groupby("hafta_sonu")["kisi"].sum()
+    print(f"PT kovaları (Model-1): {len(df_pt_talep)} satır  |  hafta içi "
+          f"{int(_ptg.get(0, 0))} / hafta sonu {int(_ptg.get(1, 0))} kişi-gün  |  vardiyalar "
+          f"{sorted(df_pt_talep['vardiya'].unique())}")
+else:
+    print("PT kovaları (Model-1): YOK (pickle'da company='part_time' kova yok)")
 
 # Ay bilgisi (H3'te izin/gün eşlemesi için)
 GUNLER  = sorted(results.keys())
@@ -1144,17 +1181,34 @@ print(df_kuyruk[["agent_user_code", "agent_name",
                  "line_based_main_group", "kuyruk"]].head())
 
 
-# %% [HÜCRE 5] — PT + EĞİTİM EKİPLERİNİ ELE ────────────────────────────
+# %% [HÜCRE 5] — PT + EĞİTİM EKİPLERİNİ AYIR ───────────────────────────
 # kismi_calisan_flg=1 → PT.  teamleader_name "eğitim" → eğitim ekibi.
-# İkisini de ana kitleden çıkar (modele hiç girmesinler).
+# İkisi de tam zamanlı listesine girmez. PT'ler df_pt'de: h.sonu çalışan → H20P (aynı model),
+# hamile/süt → H22P (çözümden sonra).
 pt_mask = pd.to_numeric(df_kuyruk["kismi_calisan_flg"],
                         errors="coerce").fillna(0).astype(int) == 1
 egitim_mask = (df_kuyruk["teamleader_name"].astype(str).str.lower()
                .str.contains("eğit|egit", na=False))    # "eğitim"/"egitim" (büyük/küçük farketmez)
 df_tam = df_kuyruk[~pt_mask & ~egitim_mask].copy()
 
-print(f"PT elendi: {int(pt_mask.sum())}  |  eğitim elendi: {int(egitim_mask.sum())}  "
+print(f"PT ayrıldı: {int(pt_mask.sum())}  |  eğitim elendi: {int(egitim_mask.sum())}  "
       f"→  kalan tam zamanlı: {len(df_tam)} / {len(df_kuyruk)}")
+
+# PT listesi + hafta sonu çalışamaz (hamile / süt izni) bayrağı
+df_pt = df_kuyruk[pt_mask & ~egitim_mask].copy()
+df_pt["agent_user_code"] = df_pt["agent_user_code"].astype(str).str.strip()
+
+
+def _pt_bayrak(kol):
+    """PT satırında bayrak kolonu 1 mi (kolon yoksa 0)."""
+    if kol not in df_pt.columns:
+        return pd.Series(False, index=df_pt.index)
+    return pd.to_numeric(df_pt[kol], errors="coerce").fillna(0).astype(int) == 1
+
+
+df_pt["hs_calisamaz"] = _pt_bayrak("hamile_flg") | _pt_bayrak("sut_izni_flg")
+print(f"PT: {len(df_pt)} kişi  |  normal {int((~df_pt['hs_calisamaz']).sum())}  |  "
+      f"hamile/süt (h.sonu yok, hafta içi 5 gün sabah) {int(df_pt['hs_calisamaz'].sum())}")
 print(df_tam[["agent_user_code", "agent_name", "teamleader_name"]].head())
 
 
@@ -4939,6 +4993,178 @@ else:
     print("gece haftası kesintisiz: KAPALI (GECE_HAFTA_KESINTISIZ=False)")
 
 
+# %% [HÜCRE 20P] — PART-TIME: H.SONU ÇALIŞAN PT (aynı modelde) ─────────────
+# Hamile/süt OLMAYAN PT'ler tam zamanlılarla aynı modelde çözülür. Kovaları ayrı
+# (Model-1 PT dağılımı) → tam zamanlıların coverage'ına girmez.
+#   sert   : günde ≤1 · HAFTA İÇİ tek vardiya (Cmt/Pzr serbest) · haftada tam 5 gün (kısmi hafta
+#            orantılı, müsait günle sınırlı) · 7 gün üst üste yok · 11 saat dinlenme · kapalı günde yok
+#   ilk hafta: önceki ay serisi + ay başı müsait blok ≥7 ise zorunlu off kadar hedef düşer (hesapla)
+#   yumuşak: hafta sonu kovası W_PT_KOVA_HS (öncelikli), hafta içi W_PT_KOVA
+#   önceki ay: df_onceki'de PT'nin satırı VARSA 7 gün, 11 saat, sınır haftası gün sayısı
+#            ve vardiyası oradan devam eder; YOKSA o PT için bu kontroller ay içiyle sınırlı.
+# Hamile/süt PT → H22P (çözümden sonra).
+
+def _pt_flg(row, col):
+    """PT satırında bayrak 1 mi (H7'nin _b'si sonraki hücrelerde eziliyor → kendi kopyası)."""
+    return pd.to_numeric(row.get(col, 0), errors="coerce") == 1
+
+
+def _pt_kapali(row):
+    """PT kişinin çalışamayacağı günler: izin/off_t/off_t2, tekrarlı izin, idari/doğum, (hamile/süt) h.sonu."""
+    code = row["agent_user_code"]
+    kap = set(tip_map.get(code, {}))
+    if _pt_flg(row, "idari_izinli_flg") or _pt_flg(row, "dogum_izni_flg"):
+        kap |= GUN_SET
+    for flg, wd in HAFTAICI_IZIN_FLG.items():
+        if _pt_flg(row, flg):
+            kap |= gunluk_izin[wd]
+    if row["hs_calisamaz"]:
+        kap |= {d for d in GUN_SET if d.weekday() >= 5}
+    return kap
+
+
+xp = {}                                             # (PT, gün, PT vardiyası) → BoolVar
+pt_model = []                                       # modeldeki PT kodları
+pt_hedef_dusen = []                                 # (PT, hafta, eski, yeni) ilk hafta hedef düşürmeleri
+_pt_kv = {(r.tarih, r.vardiya): int(r.kisi) for r in df_pt_talep.itertuples()}
+PT_VARDIYALAR = sorted({str(v).strip().replace("24:00", "00:00") for v in PT["vardiyalar"]}
+                       | set(df_pt_talep["vardiya"]),
+                       key=lambda v: bas_dakika(v.split("-")[0]))
+_pt_hafta = {}
+for ds in PLAN_GUNLER:
+    _pt_hafta.setdefault(dt.date.fromisoformat(ds).isocalendar()[:2], []).append(ds)
+
+if PT.get("enabled") and len(df_pt):
+    for _, row in df_pt[~df_pt["hs_calisamaz"]].iterrows():
+        p = row["agent_user_code"]
+        kap = _pt_kapali(row)
+        pt_model.append(p)
+        for ds in PLAN_GUNLER:
+            if dt.date.fromisoformat(ds) in kap:
+                continue
+            for v in PT_VARDIYALAR:
+                xp[(p, ds, v)] = model.NewBoolVar(f"xp_{p}_{ds}_{v}".replace(":", ""))
+
+    def _pt_gun(p, ds):
+        """PT o gün çalışıyor mu (0/1 ifade)."""
+        return sum(xp[(p, ds, v)] for v in PT_VARDIYALAR if (p, ds, v) in xp)
+
+    n_pt = {"gun": 0, "hafta": 0, "7gun": 0, "11s": 0, "onceki": 0}
+    _kt_pt = []                                      # TESHIS_MODU: PT sert kuralları
+    for p in pt_model:
+        for ds in PLAN_GUNLER:                       # (1) günde ≤1 vardiya
+            if any((p, ds, v) in xp for v in PT_VARDIYALAR):
+                _kt_pt.append(model.Add(_pt_gun(p, ds) <= 1))
+                n_pt["gun"] += 1
+        _onc_var = p in onceki_calisti                   # önceki ay verisi var mı
+        _onc_g = onceki_gunluk.get(p, {})
+        _seri = 0                                    # önceki ayın sonunda üst üste çalışılan gün
+        while _onc_var and (AY_ILK - dt.timedelta(days=_seri + 1)) in onceki_calisti[p]:
+            _seri += 1
+        for wk, gunler in _pt_hafta.items():         # (2) hafta: hafta içi tek vardiya + gün sayısı
+            _mus = [ds for ds in gunler if any((p, ds, v) in xp for v in PT_VARDIYALAR)]
+            if not _mus:
+                continue
+            _sinir = _onc_var and wk == SINIR_HAFTA and TASIMA_GUNLER
+            if _sinir:                               # sınır haftası: önceki aydaki vardiyada devam
+                _ov = {"-".join(_vardiya_parse(_onc_g[d])) for d in TASIMA_GUNLER
+                       if d.weekday() < 5 and d in onceki_calisti[p]
+                       and _vardiya_parse(_onc_g.get(d, ""))}
+                if len(_ov) == 1 and next(iter(_ov)) in PT_VARDIYALAR:
+                    for ds in gunler:
+                        if dt.date.fromisoformat(ds).weekday() >= 5:
+                            continue
+                        for v in PT_VARDIYALAR:
+                            if v not in _ov and (p, ds, v) in xp:
+                                _kt_pt.append(model.Add(xp[(p, ds, v)] == 0))
+                    n_pt["onceki"] += 1
+            _ind = []
+            for v in PT_VARDIYALAR:
+                _xs = [xp[(p, ds, v)] for ds in gunler if (p, ds, v) in xp
+                       and dt.date.fromisoformat(ds).weekday() < 5]
+                if _xs:
+                    _i = model.NewBoolVar(f"ptv_{p}_{wk[1]}_{v}".replace(":", ""))
+                    for _xv in _xs:
+                        _kt_pt.append(model.Add(_xv <= _i))
+                    _ind.append(_i)
+            _kt_pt.append(model.Add(sum(_ind) <= 1))
+            if _sinir:                               # tam hafta 5 gün − önceki ayda çalışılan
+                _hedef = min(max(0, PT["hafta_gun"] - len(onceki_calisti[p] & set(TASIMA_GUNLER))),
+                             len(_mus))
+            else:
+                _hedef = min(round(PT["hafta_gun"] * len(gunler) / 7), len(_mus))
+            if _seri and PLAN_GUNLER[0] in gunler:   # ilk hafta: önceki seri + ay başı blok ≥7 → zorunlu off
+                _blok = 0
+                while _blok < len(_mus) and _mus[_blok] == (AY_ILK + dt.timedelta(days=_blok)).isoformat():
+                    _blok += 1
+                _zor = (_seri + _blok) // 7
+                if _zor and len(_mus) - _zor < _hedef:
+                    pt_hedef_dusen.append((p, wk, _hedef, len(_mus) - _zor, _seri, _blok))
+                    _hedef = len(_mus) - _zor
+            _kt_pt.append(model.Add(sum(_pt_gun(p, ds) for ds in _mus) == _hedef))
+            n_pt["hafta"] += 1
+        for i in range(len(PLAN_GUNLER) - 6):        # (3) 7 gün üst üste çalışmaz
+            _p7 = PLAN_GUNLER[i:i + 7]
+            if (dt.date.fromisoformat(_p7[-1]) - dt.date.fromisoformat(_p7[0])).days == 6:
+                _kt_pt.append(model.Add(sum(_pt_gun(p, ds) for ds in _p7) <= 6))
+                n_pt["7gun"] += 1
+        if _onc_var:                                 # (3b) ay başı pencereleri: önceki ay çalışılan günler
+            for k in range(1, 7):
+                _p7 = [ds for ds in PLAN_GUNLER[:k]]
+                _bas7 = AY_ILK - dt.timedelta(days=7 - k)
+                _o = sum(1 for d in onceki_calisti[p] if _bas7 <= d < AY_ILK)
+                if _o + len(_p7) > 6:
+                    _kt_pt.append(model.Add(sum(_pt_gun(p, ds) for ds in _p7) <= max(0, 6 - _o)))
+                    n_pt["7gun"] += 1
+        for ds1, ds2 in ardisik:                     # (4) 11 saat dinlenme (H15 ile aynı hesap)
+            for v1 in PT_VARDIYALAR:
+                if (p, ds1, v1) not in xp:
+                    continue
+                b1_abs = bitis_abs(*v1.split("-"))
+                for v2 in PT_VARDIYALAR:
+                    if (p, ds2, v2) in xp and bas_dakika(v2.split("-")[0]) + 1440 - b1_abs < DINLENME:
+                        _kt_pt.append(model.Add(xp[(p, ds1, v1)] + xp[(p, ds2, v2)] <= 1))
+                        n_pt["11s"] += 1
+        _sv = onceki_son_vardiya.get(p)              # (4b) önceki ayın son günü → ayın 1'i
+        if _sv and _vardiya_parse(_sv):
+            _b1 = bitis_abs(*_vardiya_parse(_sv))
+            for v2 in PT_VARDIYALAR:
+                if (p, AY_ILK.isoformat(), v2) in xp and bas_dakika(v2.split("-")[0]) + 1440 - _b1 < DINLENME:
+                    _kt_pt.append(model.Add(xp[(p, AY_ILK.isoformat(), v2)] == 0))
+                    n_pt["11s"] += 1
+
+    # (5) PT kovası: atanan + eksik − fazla = Model-1 kişi (yumuşak; hafta sonu ağır)
+    _pt_sapma, _pt_sapma_hs = [], []
+    for ds in PLAN_GUNLER:
+        for v in PT_VARDIYALAR:
+            _xs = [xp[(p, ds, v)] for p in pt_model if (p, ds, v) in xp]
+            _k = _pt_kv.get((ds, v), 0)
+            if not _xs and not _k:
+                continue
+            _e = model.NewIntVar(0, _k, f"ptek_{ds}_{v}".replace(":", ""))
+            _f = model.NewIntVar(0, len(_xs), f"ptfz_{ds}_{v}".replace(":", ""))
+            model.Add(sum(_xs) + _e - _f == _k)
+            if dt.date.fromisoformat(ds).weekday() >= 5:
+                _pt_sapma_hs += [_e, _f]
+            else:
+                _pt_sapma += [_e, _f]
+    _tes_ekle("H20P_PT", *_kt_pt)
+    if _pt_sapma:
+        amac.append(PT["W_PT_KOVA"] * sum(_pt_sapma))
+    if _pt_sapma_hs:
+        amac.append(PT["W_PT_KOVA_HS"] * sum(_pt_sapma_hs))
+    print(f"PT (aynı modelde): {len(pt_model)} kişi, {len(xp)} değişken  |  sert: günde ≤1, "
+          f"hafta içi tek vardiya + tam {PT['hafta_gun']} gün ({n_pt['hafta']} kişi-hafta), 7 gün "
+          f"({n_pt['7gun']}), 11 saat ({n_pt['11s']} çift)  |  kova sapması h.içi {PT['W_PT_KOVA']} / h.sonu {PT['W_PT_KOVA_HS']}  "
+          f"|  önceki ay verisi {sum(1 for p in pt_model if p in onceki_calisti)}/{len(pt_model)} PT "
+          f"(sınır haftası vardiya kilidi {n_pt['onceki']})  "
+          f"|  hamile/süt PT {int(df_pt['hs_calisamaz'].sum())} → H22P")
+    for p, wk, h0, h1, sr, bl in pt_hedef_dusen:
+        print(f"  ilk hafta hedefi düştü: {p} W{wk[1]}: {h0} → {h1} (önceki ay {sr} gün + ay başı {bl} gün blok)")
+else:
+    print("PT (aynı modelde): KAPALI ya da PT yok")
+
+
 # %% [HÜCRE 21] — ÇÖZ + DOĞRULA ─────────────────────────────────────────
 # COZUM_SURE_SN H0'da.
 
@@ -5597,6 +5823,143 @@ if TASIMA_GUNLER and onceki_calisti:
 print(f"\nroster_2: {roster_2.shape[0]} agent × {roster_2.shape[1]} kolon "
       f"(takim + 3 flag + gün + calisma/mesai/norm/resmi_tatil/off + önceki ay özet)")
 print(roster_2.head(15))
+
+
+# %% [HÜCRE 22P] — PART-TIME SONUÇ + HAMİLE/SÜT PT YERLEŞTİRME ──────────
+# H.sonu çalışan PT'ler modelden okunur (H20P). Hamile/süt PT'ler burada, çözümden
+# sonra sırayla: hafta içi, hafta boyu tek sabah vardiyası, en büyük slot açığına.
+# Açık = Erlang ham − (ana model + outsource + PT); her kişiden sonra güncellenir.
+
+def _pt_slotlar(bas, bit):
+    """Aynı gün vardiyasının 30 dk slotları: ('09:00','13:00') → ['09:00', … '12:30']."""
+    _i, _j = bas_dakika(bas), dakika(bit)
+    if _j <= _i:
+        _j = 1440                                    # gece yarısını aşan kısım bu güne sayılmaz
+    return [f"{_m // 60:02d}:{_m % 60:02d}" for _m in range((_i // 30) * 30, _j, 30)]
+
+
+# (a) modeldeki PT'ler
+pt_atama = [{"agent": p, "tarih": ds, "vardiya": v, "saat": v, "tip": "h.sonu çalışan",
+             "kaynak": "model"}
+            for (p, ds, v), xv in xp.items() if solver.Value(xv) == 1]
+
+# (b) hamile/süt PT → slot açığına
+_hamile = df_pt[df_pt["hs_calisamaz"]].sort_values("agent_user_code") if len(df_pt) else df_pt
+_eksik_gun = []                                      # (agent, hafta, hedef, yazılan)
+if PT.get("enabled") and len(_hamile):
+    _sabah_v = [v for v in PT_VARDIYALAR
+                if bas_dakika(v.split("-")[0]) < dakika(v.split("-")[1]) <= dakika(PT["hamile_son_bitis"])]
+    _acik = {}
+    for ds in PLAN_GUNLER:
+        _rq = (results.get(ds) or {}).get(QUEUE) or {}
+        _mi = _rq.get("mip_info", {}) or {}
+        _erl = (_mi.get("erlang_by_slot_ham") or _rq.get("erlang_by_slot_ham")
+                or _mi.get("erlang_by_slot") or _rq.get("erlang_by_slot") or {})
+        _out = _mi.get("mip_out_by_slot") or {}
+        for _s, _n in _erl.items():
+            _acik[(ds, _s)] = float(_n or 0) - float(_out.get(_s, 0) or 0)
+    _dolu = [(r.tarih, r.saat) for r in df_sonuc.itertuples()] + \
+            [(q["tarih"], q["saat"]) for q in pt_atama]
+    for _ds, _st in _dolu:
+        for _s in _pt_slotlar(*str(_st).split("-")):
+            if (_ds, _s) in _acik:
+                _acik[(_ds, _s)] -= 1
+
+    def _gun_acik(ds, v):
+        """Vardiyanın o gün kapattığı pozitif açık (kişi-slot)."""
+        return sum(max(0.0, _acik.get((ds, _s), 0.0)) for _s in _pt_slotlar(*v.split("-")))
+
+    for wk, gunler in sorted(_pt_hafta.items()):
+        _hedef = round(PT["hafta_gun"] * len(gunler) / 7)
+        for _, row in _hamile.iterrows():
+            _kap = _pt_kapali(row)
+            _ac = [ds for ds in gunler if dt.date.fromisoformat(ds).weekday() < 5
+                   and dt.date.fromisoformat(ds) not in _kap
+                   and dt.date.fromisoformat(ds) not in TATIL]
+            if not _ac or not _sabah_v or _hedef <= 0:
+                continue
+            v = max(_sabah_v, key=lambda v: sum(_gun_acik(ds, v) for ds in _ac))
+            _sec = sorted(_ac, key=lambda ds: -_gun_acik(ds, v))[:_hedef]
+            for ds in _sec:
+                pt_atama.append({"agent": row["agent_user_code"], "tarih": ds, "vardiya": v,
+                                 "saat": v, "tip": "hamile/süt", "kaynak": "slot açığı"})
+                for _s in _pt_slotlar(*v.split("-")):
+                    if (ds, _s) in _acik:
+                        _acik[(ds, _s)] -= 1
+            if len(_sec) < _hedef:
+                _eksik_gun.append((row["agent_user_code"], wk, _hedef, len(_sec)))
+
+# (c) kova raporu: Model-1 kaç PT istedi, model kaç koydu, hamile/süt kaç eklendi
+#     (Model-1'de olmayan vardiya da satır olur: model1_kisi = 0)
+df_pt_sonuc = pd.DataFrame(pt_atama, columns=["agent", "tarih", "vardiya", "saat", "tip", "kaynak"])
+_yer_say = df_pt_sonuc[df_pt_sonuc["kaynak"] == "model"].groupby(["tarih", "vardiya"]).size().to_dict()
+_hs_say = df_pt_sonuc[df_pt_sonuc["tip"] == "hamile/süt"].groupby(["tarih", "vardiya"]).size().to_dict()
+df_pt_kova = pd.DataFrame([
+    {"tarih": ds, "gun": DAY_TR[dt.date.fromisoformat(ds).weekday()], "vardiya": v,
+     "model1_kisi": _pt_kv.get((ds, v), 0), "yerlesen": int(_yer_say.get((ds, v), 0)),
+     "hamile_sut": int(_hs_say.get((ds, v), 0)),
+     "fark": int(_yer_say.get((ds, v), 0)) + int(_hs_say.get((ds, v), 0)) - _pt_kv.get((ds, v), 0)}
+    for ds in PLAN_GUNLER for v in PT_VARDIYALAR
+    if _pt_kv.get((ds, v), 0) or _yer_say.get((ds, v), 0) or _hs_say.get((ds, v), 0)],
+    columns=["tarih", "gun", "vardiya", "model1_kisi", "yerlesen", "hamile_sut", "fark"])
+
+if len(df_pt):
+    print(f"PT: {df_pt['agent_user_code'].nunique()} kişi ({len(pt_model)} modelde, "
+          f"{len(_hamile)} hamile/süt)  |  {len(pt_atama)} PT-gün  |  "
+          f"{df_pt_sonuc.groupby('tip').size().to_dict()}")
+    print(f"  Model-1 PT kovası {int(df_pt_kova['model1_kisi'].sum())} kişi-gün  |  model koydu "
+          f"{int(df_pt_kova['yerlesen'].sum())} + hamile/süt {int(df_pt_kova['hamile_sut'].sum())}  |  eksik {int((-df_pt_kova['fark']).clip(lower=0).sum())}  "
+          f"fazla {int(df_pt_kova['fark'].clip(lower=0).sum())}")
+    _ak = df_pt_kova[df_pt_kova["fark"] != 0]
+    if len(_ak):
+        print("  kovadan sapan (ilk 8):")
+        print(_ak.head(8).to_string(index=False))
+    if _eksik_gun:
+        print(f"  ⚠ hamile/süt {len(_eksik_gun)} (PT, hafta) hedef günün altında (kapalı gün): "
+              f"{[(a, f'W{w[1]}', f'{n}/{h}') for a, w, h, n in _eksik_gun[:6]]}")
+
+# (d) PT roster: PT × gün → saat / izin / off
+_pt_hucre = {(q["agent"], q["tarih"]): q["saat"] for q in pt_atama}
+_pt_rows = []
+for _, row in df_pt.iterrows():
+    a = row["agent_user_code"]
+    _kp = _pt_kapali(row)
+    _r = {"agent": a, "agent_name": row.get("agent_name", ""),
+          "takim": row.get("teamleader_name", ""),
+          "hamile_sut": int(bool(row["hs_calisamaz"]))}
+    for ds in PLAN_GUNLER:
+        d = dt.date.fromisoformat(ds)
+        if (a, ds) in _pt_hucre:
+            _r[ds] = _pt_hucre[(a, ds)]
+        elif d in _kp and not (row["hs_calisamaz"] and d.weekday() >= 5):
+            _r[ds] = tip_map.get(a, {}).get(d, "izin")
+        else:
+            _r[ds] = "off"
+    # özet: ana roster kolonlarıyla aynı adlar (PT'de mesai/norm yok; off_t PT'de hep verilir)
+    _gv = [_r[ds] for ds in PLAN_GUNLER]
+    _r["calisma_gun"] = sum(1 for ds in PLAN_GUNLER if (a, ds) in _pt_hucre)
+    _r["hafta_sonu_gun"] = sum(1 for ds in PLAN_GUNLER if (a, ds) in _pt_hucre
+                               and dt.date.fromisoformat(ds).weekday() >= 5)
+    _r["resmi_tatil_gun"] = sum(1 for ds in PLAN_GUNLER if (a, ds) in _pt_hucre
+                                and dt.date.fromisoformat(ds) in TATIL)
+    _r["off_gun"] = _gv.count("off")
+    _r["izin_gun"] = _gv.count("izin")
+    _r["off_t2_gun"] = _gv.count("off_t2")
+    _r["off_t_gun"] = _gv.count("off_t")
+    if TASIMA_GUNLER and onceki_calisti:              # önceki ay (sınır haftası) — veri yoksa boş
+        _r["onceki_calisma_gun"] = onceki_gun.get(a)
+        _r["onceki_off_gun"] = onceki_off.get(a)
+        _r["onceki_izin_gun"] = onceki_izin.get(a)
+        _r["onceki_offt_gun"] = onceki_offt.get(a)
+    _pt_rows.append(_r)
+pt_roster = pd.DataFrame(_pt_rows)
+PT_OZET_KOL = [c for c in pt_roster.columns
+               if c not in PLAN_GUNLER and c not in ("agent", "agent_name", "takim", "hamile_sut")]
+if len(pt_roster):
+    pt_roster = pt_roster.sort_values(["hamile_sut", "takim", "agent"]).reset_index(drop=True)
+    print(f"PT roster: {len(pt_roster)} kişi × {len(PLAN_GUNLER)} gün  |  kişi başı çalışma "
+          f"min {pt_roster['calisma_gun'].min()} / ort {pt_roster['calisma_gun'].mean():.1f} "
+          f"/ max {pt_roster['calisma_gun'].max()}")
 
 
 # %% [HÜCRE 23] — AGENT ÖZET (çalışma / off / izin gün sayısı) ──────────
@@ -7679,6 +8042,35 @@ print(f"takim_gun_off: {len(df_takim_gun_off)} (takım, gün) satırı  |  hafta
       f"{MAX_TAKIM_GUN_OFF} aşılan {len(_tgo_asim)} satır, toplam aşım "
       f"{int(_tgo_asim['asim'].sum()) if len(_tgo_asim) else 0} off")
 
+# ── PT ROSTER: ana roster ile aynı görünüm (isim | kod | takım | önceki ay | bu ay | özet)
+_AY_KISA = ['Oca', 'Şub', 'Mar', 'Nis', 'May', 'Haz', 'Tem', 'Ağu', 'Eyl', 'Eki', 'Kas', 'Ara']
+_pt_satir, _pt_kat, _pt_sira = [], {}, []
+for _, _pr in pt_roster.iterrows():
+    _a = _pr["agent"]
+    _pt_sira.append(_a)
+    _r = {"agent_name": _pr["agent_name"], "agent_kod": _a, "takim": _pr["takim"],
+          "hamile_sut": _pr["hamile_sut"]}
+    for _d in _ONC_KOL:                                 # önceki ay (salt okunur), df_onceki'de varsa
+        _kol = f"{_d.day} {_AY_KISA[_d.month - 1]} {DAY_TR[_d.weekday()]}"
+        _m, _kt = _onceki_gorunum(_a, _d)
+        _r[_kol], _pt_kat[(_a, _kol)] = _m, _kt
+    for _c in PLAN_GUNLER:                              # bu ay
+        _d = dt.date.fromisoformat(_c)
+        _kol = f"{_d.day} {DAY_TR[_d.weekday()]}"
+        _v = _pr[_c]
+        if _v in ("izin", "off_t", "off_t2", "off"):
+            _m, _kt = ("İZİN", "izin") if _v == "izin" else (_v.upper(), _v)
+        elif _d in TATIL:
+            _m, _kt = f"RESMİ TATİL MESAİ\n{_v}", "resmi_tatil"
+        else:
+            _m, _kt = _v, "normal"
+        _r[_kol], _pt_kat[(_a, _kol)] = _m, _kt
+    for _k in PT_OZET_KOL:                              # çalışma / h.sonu / off / izin + önceki ay
+        _r[_k] = _pr[_k]
+    _pt_satir.append(_r)
+pt_roster_xl = (pd.DataFrame(_pt_satir).set_index("agent_name") if _pt_satir
+                else pd.DataFrame())
+
 with pd.ExcelWriter(XLSX_PATH, engine="openpyxl") as _xl:
     roster_xl.to_excel(_xl, sheet_name="roster")
     df_plan_gercek.to_excel(_xl, sheet_name="plan_vs_gerceklesen", index=False)
@@ -7690,6 +8082,9 @@ with pd.ExcelWriter(XLSX_PATH, engine="openpyxl") as _xl:
     df_hs_kapasite.to_excel(_xl, sheet_name="hafta_sonu_kapasite", index=False)
     df_hs_kapasite_ay.to_excel(_xl, sheet_name="hafta_sonu_kapasite", index=False,
                                startrow=len(df_hs_kapasite) + 3)
+    if len(pt_roster_xl):                               # PT: kişi × gün + Model-1 kova karşılaştırması
+        pt_roster_xl.to_excel(_xl, sheet_name="pt_roster")
+        df_pt_kova.to_excel(_xl, sheet_name="pt_kova", index=False)
     pd.DataFrame([{"gösterim": g, "anlam": d} for g, _k, _c, d in LEJANT]) \
         .to_excel(_xl, sheet_name="LEJANT", index=False)
 
@@ -7713,6 +8108,22 @@ with pd.ExcelWriter(XLSX_PATH, engine="openpyxl") as _xl:
             _cell.alignment = _WRAP
             if _FILL.get(_kt):
                 _cell.fill = _FILL[_kt]
+
+    if len(pt_roster_xl):                               # pt_roster: ana roster ile aynı biçim
+        _wp = _xl.sheets["pt_roster"]
+        _kol_pt = [_c.value for _c in _wp[1]]
+        for _row in _wp.iter_rows(min_row=1):
+            _a = _pt_sira[_row[0].row - 2] if _row[0].row >= 2 else None
+            for _cell in _row:
+                _cell.border = _BORDER
+                if _a is None:
+                    continue
+                _kt = _pt_kat.get((_a, _kol_pt[_cell.column - 1]))
+                if _kt is None:
+                    continue
+                _cell.alignment = _WRAP
+                if _FILL.get(_kt):
+                    _cell.fill = _FILL[_kt]
 
     # takim_adalet / adalet_kisi: akşam turuncu, gece mavi,
     # ⚠ kırmızı, ↓ sarı, ORTALAMA satırı gri+kalın
