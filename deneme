@@ -1,15 +1,8 @@
-# Özlem'in takımı: akşam seçeneği var mı, İngilizcecisi akşam yapabiliyor mu
-_T = next(T for T in takimlar if any(s in takim_lider(T).lower() for s in ("ozlem", "özlem")))
-_gd = dakika(GEC_BASLANGIC)
-print("takım:", takim_lider(_T), "| üye:", len(takimlar[_T]),
-      "| geçmiş katsayı:", gecmis_katsayi.get((_T, "aksam"), 0))
-print("İngilizceci:", [(a, "sabahçı" if a in sabah_agents else "akşam yapabilir")
-                       for a in takimlar[_T] if a in eng_agents])
-print("H19H akşam adayı olduğu hafta:", sorted({k[1] for k in eng19h_n if k[0] == _T}) or "HİÇ")
-print("H19H sabah adayı olduğu hafta:", sorted({k[1] for k in eng19h_sn if k[0] == _T}) or "HİÇ")
-for wk in sorted(haftalar):
-    _ak = [t for (T, w, t) in takim_tip if T == _T and w == wk
-           and t not in GECE_BASLANGIC and dakika(t) >= _gd]
-    _sec = [t for (T, w, t), yv in takim_tip.items() if T == _T and w == wk and solver.Value(yv)]
-    print(f"  {wk}: akşam seçeneği {_ak or 'YOK'} | seçilen {_sec} | "
-          f"akşamda çalışabilen üye {[takim_etkin_tip.get((_T, wk, t)) for t in _ak]}")
+# U088196 neden H19H adayı değil
+a = "U088196"
+print("AGENTS'ta:", a in AGENTS, "| eng_agents'ta:", a in eng_agents, "| sabahçı:", a in sabah_agents)
+print("agent_tip (hafta, tip):", sorted({(w[1], t) for (b, w, t) in agent_tip if b == a}) or "YOK")
+print("tip_yasak:", sorted(t for (b, t) in tip_yasak if b == a) or "yok")
+print("izinli gün:", len(izin_map.get(a, [])))
+_cal = sorted((ds, saat[(ds, v)][0]) for (b, ds, v), xv in x.items() if b == a and solver.Value(xv))
+print("çalıştığı gün:", len(_cal), _cal[:25])
