@@ -4415,11 +4415,41 @@ if df_gecmis is not None and W_GECMIS:
             if _kat:
                 gecmis_katsayi[(T, _k)] = _kat
     _n_gec = {"aksam": 0, "gece": 0}
+    _odul_y = {}                                              # (takım, kutu) → o kutudaki y'ler
     for (T, wk, bas), yv_ in takim_tip.items():
         _k = _gecmis_kutu(bas)
         if _k and (T, _k) in gecmis_katsayi:
-            amac.append(gecmis_katsayi[(T, _k)] * yv_)
+            if gecmis_katsayi[(T, _k)] > 0:                   # ceza: her hafta
+                amac.append(gecmis_katsayi[(T, _k)] * yv_)
+            else:
+                _odul_y.setdefault((T, _k), []).append(yv_)
             _n_gec[_k] += 1
+    # ödül: takım başına YALNIZ 1 hafta → önce düşük geçmişli her takıma 1'er geç hafta gider
+    # sınır haftasında (önceki aydan) zaten akşamda gelen takım ayrıca ödül almaz
+    _sinir_gec19b = set()
+    if KILIT_HAFTA is not None:
+        from collections import Counter as _C19b
+        _tas19b = sorted((d for d in TASIMA_GUNLER if d.weekday() < 5), reverse=True)
+        for T, _uy in takimlar.items():
+            _bs = []
+            for a in _uy:
+                for d in _tas19b:                             # üyenin önceki aydaki son hafta içi vardiyası
+                    _p = _vardiya_parse(onceki_gunluk.get(a, {}).get(d))
+                    if _p:
+                        _bs.append(_p[0])
+                        break
+            if _bs:
+                _k = _gecmis_kutu(_C19b(_bs).most_common(1)[0][0])
+                if _k:
+                    _sinir_gec19b.add((T, _k))
+    _n_odul = 0
+    for (T, _k), _ys in _odul_y.items():
+        if (T, _k) in _sinir_gec19b:
+            continue
+        _z = model.NewBoolVar(f"gecmis_odul_{T}_{_k}")      # 1 → takım bu ay en az 1 hafta o kutuda
+        model.Add(_z <= sum(_ys))
+        amac.append(gecmis_katsayi[(T, _k)] * _z)
+        _n_odul += 1
     _eslesen = len(set(takimlar) & set(_tk.index))
     print(f"geç vardiya geçmiş adaleti: df_gecmis'te {_eslesen}/{len(takimlar)} takım eşleşti  "
           f"(ağ. {W_GECMIS}, sabah/gündüz tiplerine DOKUNULMUYOR)")
@@ -4466,6 +4496,8 @@ if df_gecmis is not None and W_GECMIS:
         if _od:
             _ilk = sorted(_od.items(), key=lambda kv: kv[1])[:5]
             print(f"       en ödüllü 5: {[(takim_lider(T), v) for T, v in _ilk]}")
+    print(f"  ödül takım başına 1 hafta: {_n_odul} takım-kutu  |  sınır haftasında zaten geç "
+          f"vardiyada gelen (ödül yok): {sorted(takim_lider(T) for T, k in _sinir_gec19b if (T, k) in _odul_y)}")
 else:
     print("geç vardiya geçmiş adaleti: KAPALI "
           f"({'df_gecmis yok' if df_gecmis is None else 'W_GECMIS=0'})")
