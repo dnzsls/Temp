@@ -375,7 +375,7 @@ INGILIZCE = {
         'gece_haftasi_dusen': "sabah",
         # İngilizcecili takım ayda en fazla bu kadar hafta akşam_grubu'na gider
         # (yük hep aynı takıma yığılmasın). 15:00 H16D/H20D'ye girmiyor → tek koruma bu.
-        # Bu takımlar H19I'nın genel TAKIM_AKSAM_TAVAN'ından MUAF, tavanları bu (kullanıcı 2026-11-25).
+        # H19I'nın genel TAKIM_AKSAM_TAVAN'ı da uygulanır (hangisi küçükse); dolunca tek başına akşam.
         # "oto" (2026-12-02, kullanıcı: yapı İngilizceci SAYISINDAN bağımsız olsun):
         #   tavan = ceil(akşam kuralı kurulan hafta ÷ İngilizcecili takım sayısı)
         #   ör. 5 hafta: 2 takım → 3 · 3 takım → 2 · 5 takım → 1. Tanık tutmazsa 1'er artırılır.
@@ -5104,7 +5104,7 @@ else:
 #       takım müsait) (1s) o hafta kurulmaz, raporlanır.
 #   (2) SERT: İngilizcecili takım ayda ≤ takim_aksam_tavan hafta akşam_grubu'na gider
 #       (yalnız takımın o hafta akşama uygun İngilizcecisi varsa sayılır).
-#       Bu takımlar H19I'nın genel tavanından MUAF (GOLD; 2 takım × 5 hafta → biri 3 hafta).
+#       H19I'nın genel tavanı da bu takımlara uygulanır; ikisi dolunca İngilizceci tek başına gider.
 # GÜVENLİK: yalnız H19D tavanına SIĞAN takımlar sayılır (iki sert kural çakışmasın).
 # Sığan takım hiç yoksa kural o hafta kurulmaz. (1)+(1s)+(2) birlikte küçük bir tanık
 # modelle önceden denenir; tutmazsa (2) kurulmaz. Hepsi raporlanır.
@@ -5343,13 +5343,10 @@ if eng_agents and (_min19h > 0 or _smin19h > 0):
 # H19H (İngilizceci haftalık kural + İngilizceci takım tavanı) ile birlikte küçük
 # bir tanık modelde denenir. Tutmazsa tavan 1 artırılır (en çok hafta sayısına
 # kadar) ve raporda "tavan N'e çıkarıldı" yazar → model bu yüzden çözümsüz kalmaz.
-# GOLD MUAFİYET (kullanıcı 2026-11-25): H19H'nin İngilizcecili takımları bu tavana
-# girmez; onların tavanı H19H takim_aksam_tavan ("oto": hafta ÷ İngilizcecili takım).
-# Ör. 2 İngilizcecili takım her hafta biri sabah biri akşam → 5 haftada biri 3 hafta
-# akşam olmak ZORUNDA. Muaf tutulmasa tanık tavanı TÜM takımlar için 3'e çıkarırdı.
+# İngilizcecili takımlar da bu tavana DAHİL (kitle gibi). Tavan dolunca haftalık İngilizce
+# akşam ihtiyacını İngilizceci tek başına karşılar (H19 kapısı) → tanık tavanı artırmaz.
 takim_aksam_tavan = {}                             # takım → uygulanan tavan
 _sinir19i = {}                                     # takım → 1: sınır haftasında akşama kilitli geliyor
-_eng_muaf19i = {k[0] for k in eng19h_n} | {k[0] for k in eng19h_sn}   # GOLD: İngilizcecili takımlar
 _tat_etkin = None                                  # tanığın kabul ettiği tavan
 _tat_not = ""
 _kt_19i = []
@@ -5397,9 +5394,8 @@ if TAKIM_AKSAM_TAVAN is not None and takim_tip:
         for T in _tk19i:
             for wk in {k[1] for k in _ak19i if k[0] == T}:
                 _m.Add(sum(_z[k] for k in _ak19i if k[0] == T and k[1] == wk) <= 1)
-            if T not in _eng_muaf19i:                  # GOLD: İngilizcecili takım muaf
-                _m.Add(sum(_z[k] for k in _ak19i if k[0] == T)
-                       <= max(0, tavan - _sinir19i.get(T, 0)))
+            _m.Add(sum(_z[k] for k in _ak19i if k[0] == T)
+                   <= max(0, tavan - _sinir19i.get(T, 0)))
         for _wk, (_ssh, _mn) in eng19h_sabah_hafta.items():   # GOLD H19H sabah (yaklaşık:
             _Ts = {}                                   #   akşamda olmayan takım sabaha gidebilir)
             for (T, _w, _t), _n in eng19h_sn.items():
@@ -5433,8 +5429,6 @@ if TAKIM_AKSAM_TAVAN is not None and takim_tip:
         if _tat_etkin > TAKIM_AKSAM_TAVAN:
             _tat_not = (f"⚠ {TAKIM_AKSAM_TAVAN} ile tutmadı → tavan {_tat_etkin}'e çıkarıldı")
         for T in _tk19i:
-            if T in _eng_muaf19i:                      # GOLD: tavanı H19H'de
-                continue
             _tvT = max(0, _tat_etkin - _sinir19i.get(T, 0))   # sınır haftası akşamsa 1 eksik
             _ys = [takim_tip[k] for k in _ak19i if k[0] == T]
             if len({k[1] for k in _ak19i if k[0] == T}) > _tvT:
@@ -5447,12 +5441,10 @@ else:
     print(f"takım akşam tavanı [H19I, SERT]: her takım ayda ≤{_tat_etkin} hafta akşam "
           f"(≥{GEC_BASLANGIC}, gece hariç)  |  {len(takim_aksam_tavan)} takımda kuruldu "
           f"(akşam fırsatı tavandan fazla olanlar)" + (f"\n  {_tat_not}" if _tat_not else "")
-          + (f"\n  İngilizcecili {len(_eng_muaf19i)} takım MUAF (tavanı H19H "
-             f"takim_aksam_tavan): {[takim_lider(T) for T in sorted(_eng_muaf19i)]}"
-             if _eng_muaf19i else ""))
+          + "\n  İngilizcecili takımlar dahil (tavan dolunca İngilizceci tek başına akşama, H19)")
 
 
-_sinir19i_rapor = [T for T in sorted(_sinir19i) if T not in globals().get("_eng_muaf19i", set())]
+_sinir19i_rapor = sorted(_sinir19i)
 if _sinir19i_rapor:
     print(f"  sınır haftası {KILIT_HAFTA[0]}-W{KILIT_HAFTA[1]} akşamda gelen {len(_sinir19i_rapor)} takım "
           f"→ ayın kalanında tavan 1 eksik: {[takim_lider(T) for T in _sinir19i_rapor]}")
