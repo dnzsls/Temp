@@ -1,23 +1,17 @@
-_ihl = [(a, ds, saat[(ds, v)][0]) for (a, ds, v), xv in x.items()
-        if solver.Value(xv) and (
-            (a in aksam_yasak_agents and dakika(saat[(ds, v)][0]) > AKSAM_SINIR)
-            or (a in gece_flag_agents and saat[(ds, v)][0] in GECE_TIPLERI))]
-print(f"ihlal: {len(_ihl)}", _ihl[:10])
-
-
+# W49 gececileri: 28-30 Kasım + 1-6 Aralık ne çalıştılar, Cmt gece neden yok
+_wk, _cmt = (2026, 49), "2026-12-05"
+_gece_v = [v for v in gun_vardiyalari[_cmt]
+           if (_cmt, v) in talep and saat[(_cmt, v)][0] in GECE_BASLANGIC]
 _sat = []
-for (ds, v), k in talep.items():
-    if saat[(ds, v)][0] not in GECE_BASLANGIC:
+for a in AGENTS:
+    if (a, _wk) not in gece_kisi_hafta or not solver.Value(gece_kisi_hafta[(a, _wk)]):
         continue
-    _at = sum(solver.Value(x[(a, ds, v)]) for a in AGENTS if (a, ds, v) in x)
-    if _at >= k:
-        continue
-    _d = dt.date.fromisoformat(ds); _wk = _d.isocalendar()[:2]
-    _gececi = [a for a in AGENTS if (a, _wk) in gece_kisi_hafta
-               and solver.Value(gece_kisi_hafta[(a, _wk)])]
-    _sat.append({"tarih": ds, "gun": ["Pzt","Sal","Çar","Per","Cum","Cmt","Paz"][_d.weekday()],
-                 "talep": k, "atanan": _at, "eksik": k - _at,
-                 "haftanin_gececisi": len(_gececi),
-                 "gececi_o_gun_off": sum(1 for a in _gececi
-                     if not any(solver.Value(x[(a, ds, v2)]) for v2 in gun_vardiyalari[ds] if (a, ds, v2) in x))})
-print(pd.DataFrame(_sat).to_string(index=False) if _sat else "gece eksiği yok")
+    _onc = [str(onceki_gunluk.get(a, {}).get(dt.date(2026, 11, d), "-")) for d in (28, 29, 30)]
+    _ay = []
+    for d in range(1, 7):
+        ds = f"2026-12-{d:02d}"
+        _ay.append(next((saat[(ds, v)][0] for v in gun_vardiyalari[ds]
+                         if (a, ds, v) in x and solver.Value(x[(a, ds, v)])), "-"))
+    _sat.append({"agent": a, "28 | 29 | 30 Kas": " | ".join(_onc), "1-6 Ara": " ".join(_ay),
+                 "cmt_gece_degiskeni_var": any((a, _cmt, v) in x for v in _gece_v)})
+print(pd.DataFrame(_sat).to_string(index=False))
