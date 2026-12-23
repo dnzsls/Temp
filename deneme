@@ -385,6 +385,9 @@ INGILIZCE = {
         # takımından tek başına ayrılıp akşama (takım dışı olmayan akşam_grubu tipi) gider.
         # Değer = ayrılan (İngilizceci, hafta) başına ceza. 0 → kapı kapalı.
         'tek_aksam_ceza': 200,
+        # AKŞAM ADALETİ (yumuşak): İngilizcecinin ay içi akşam haftası (15:00 dahil, takımla ya da
+        # tek başına, W49 dahil; gece rotasyonu hariç). k. hafta (k−1)×değer ceza → yük dağılır. 0 → kapalı.
+        'aksam_adalet_ceza': 50,
     },
     # GOLD HAFTA SONU (seçenek A, kullanıcı 2026-11-25): kitleyle AYNI hedefler, iki model
     # bağımsız → kitlenin boş bıraktığı günü gold tamamlar; bazı günler 2 olabilir
@@ -4245,6 +4248,28 @@ if _h19_cezali:
 if eng19_ak_ayr:                                   # İngilizceci tek başına akşam: en kötü seçenek
     amac.append(_tek19 * sum(eng19_ak_ayr.values()), etiket="H19 İngilizceci tek başına akşam")
 
+# İNGİLİZCECİ AKŞAM ADALETİ (yumuşak): her yeni akşam haftası bir öncekinden pahalı
+eng19_aksam_n = {}                                 # İngilizceci → ay içi akşam haftası sayısı
+_adl19 = INGILIZCE["hafta_ici"].get("aksam_adalet_ceza", 0) if INGILIZCE.get("enabled") else 0
+if _adl19 > 0:
+    _gb19 = _dk19(GEC_BASLANGIC)
+    for a in sorted(set(AGENTS) & eng_agents):
+        _ws = []
+        for wk in sorted(haftalar):                # haftada tek tip (H20) → hafta başına 0/1
+            _v = [agent_tip[(a, wk, t)] for t in TIP_SET if (a, wk, t) in agent_tip
+                  and t not in GECE_BASLANGIC and _dk19(t) >= _gb19]
+            if _v:
+                _ws.append(sum(_v))
+        if len(_ws) < 2:
+            continue                               # en çok 1 akşam fırsatı → ceza gereksiz
+        _n = model.NewIntVar(0, len(_ws), f"engak_n_{a}")
+        model.Add(_n == sum(_ws))
+        eng19_aksam_n[a] = _n
+        for k in range(2, len(_ws) + 1):           # k. hafta → (k−1)×ceza (toplam ceza artan)
+            _ex = model.NewIntVar(0, len(_ws), f"engak_ex_{a}_{k}")
+            model.Add(_ex >= _n - (k - 1))
+            amac.append(_adl19 * _ex, etiket="H19 İngilizceci akşam adaleti")
+
 # İNGİLİZCECİ 08'E GEÇİŞ SINIRI (SERT): hafta başına "geçen" sayısı ≤ hak
 #   hak ≤ sabah_min; o hafta takımıyla 08'de olan ya da mecburen gelen İngilizceci
 #   varsa hak 0 → kimse takımından ayrılıp 08'e gelemez. Her zaman fizibil: geçen 0
@@ -4278,6 +4303,9 @@ if eng_agents:
     print(f"  İngilizceci TEK BAŞINA AKŞAM kapısı: "
           + (f"{len(eng19_ak_ayr)} (İngilizceci, hafta) — takımı akşamda değilken akşama ayrılabilir, "
              f"ayrılma başına ceza {_tek19} (W_TAKIM'dan muaf)" if _tek19 > 0 else "KAPALI (tek_aksam_ceza=0)"))
+    print(f"  İngilizceci akşam adaleti [YUMUŞAK]: "
+          + (f"{len(eng19_aksam_n)} İngilizceci — k. akşam haftası (k−1)×{_adl19} ceza "
+             f"(15:00 dahil, W49 dahil, gece hariç)" if _adl19 > 0 else "KAPALI (aksam_adalet_ceza=0)"))
 if GECE_TAKIM_DISI:
     print(f"  GECE TAKIM TİPİ DEĞİL (H14C): {sorted(_h19_gece_tip)} takımın seçenek "
           f"listesinden çıkarıldı → hiçbir takım geceye atanmaz")
@@ -9270,6 +9298,9 @@ if eng_agents:
     if _kd_tek:
         print("  İngilizceci TEK BAŞINA akşam (takımı akşamda değil): "
               + ", ".join(f"{_b} W{_w[1]} ({takim_lider(_T)})" for (_b, _w), _T in sorted(_kd_tek.items())))
+    if globals().get("eng19_aksam_n"):
+        print("  İngilizceci akşam haftası (adalet): "
+              + ", ".join(f"{_a} {solver.Value(_n)}" for _a, _n in sorted(eng19_aksam_n.items())))
     print("\n  İNGİLİZCECİ gün gün (sayı / hedef):")
     print(f"  {'tarih':>12} {'gün':>4} {'sabah':>7} {'akşam':>7} {'gece':>7}")
     for ds in PLAN_GUNLER:
@@ -9675,6 +9706,8 @@ if eng_agents:
             _e = globals().get("eng19_ak_ayr", {}).get((a, wk))
             if _e is not None and solver.Value(_e):
                 _r[_AD_HK[wk]] += " · tek başına akşam"
+        _n = globals().get("eng19_aksam_n", {}).get(a)
+        _r["aksam_hafta"] = solver.Value(_n) if _n is not None else None
         _ih_satir.append(_r)
     df_ing_hafta = pd.DataFrame(_ih_satir)
 
