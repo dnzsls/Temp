@@ -182,7 +182,7 @@ pd.set_option("display.expand_frame_repr", False)
 # ════════════════════════════════════════════════════════════════════════
 # ══ GENEL / VERİ
 # ════════════════════════════════════════════════════════════════════════
-QUEUE       = "kitle"          # kitle | kurumsal | gold
+QUEUE       = "gold"           # kitle | kurumsal | gold   (GOLD kopyası, 2026-11-25)
 PKL_PATH    = ""               # aylık model çıktısı pkl yolu
 RESMI_TATILLER   = []          # manuel resmi tatil tarihleri, ör. ["2026-07-15", "2026-08-30"]
 ARIFE_GUNLERI    = []          # arife (yarım gün) tarihleri, ör. ["2026-06-16"]; öğleden sonra resmi tatil
@@ -226,7 +226,9 @@ def takim_kod_kolonu(_df):
 # ══ COVERAGE BANDLARI (H10) — GPT DENEMESİ: CEZALI ESNEKLİK
 # ════════════════════════════════════════════════════════════════════════
 GECE_BASLANGIC   = ("00:00", "24:00")   # gece vardiyası başlangıçları
-GECE_BUFFER      = 3           # hafta içi 00:00/24:00 coverage bandının ceza eşiği
+GECE_BUFFER      = 0           # hafta içi 00:00/24:00 coverage bandının ceza eşiği
+                               # 2026-12-07: 3 → 0 (kullanıcı kararı, kurumsal/yatırımla aynı).
+                               # 0 → GECE_UST_SERT ile hafta içi gece atanan ≤ talep SERT.
 HS_TOL           = 2           # hafta sonu coverage bandının ceza eşiği (gece dahil)
 HS_COVERAGE_SERT = False       # True → eski sert ±HS_TOL; False → band dışı cezalı
 GECE_COVERAGE_SERT = False     # True → eski sert ±GECE_BUFFER; False → band dışı cezalı
@@ -234,13 +236,15 @@ GECE_UST_SERT    = True        # hafta içi gece: YALNIZ ÜST sınır sert → a
                                # Alt taraf esnek kalır (W_GECE_BAND). 2026-11-25: izmir nöbet
                                # haftasında 11 takım × takım tavanı 2 = 22 kişi geceye yığıldı
                                # (talep 6); toplam gece tavanı yoktu. Geceye kimse zorlanmadığı
-                               # için her zaman sağlanabilir. Yalnız gece lokasyon rotasyonu
-                               # AÇIKKEN kurulur (kapalıyken gece takım tipi → takım sığmayabilir).
+                               # için her zaman sağlanabilir. 2026-12-07: gece lokasyon rotasyonu
+                               # şartı GEVŞEDİ — TAKIM_DISI_AKSAM=True ise de kurulur (gece takım tipi
+                               # değil, kişiler tek tek gider → bütün takım tavana sığmama riski yok).
 HS_GECE_UST_SERT = True        # hafta sonu (Cmt + Pazar) gece: ÜST sınır sert → atanan ≤ talep + HS_GECE_BUFFER.
-                               # 2026-12-07 (kullanıcı, gold W45): Cmt gece talep 3, 5 gececi çalıştı —
-                               # "ihtiyaç 3 ise 3'ü devam, gerisi off" → H20I'da Cmt gece ya da off.
-                               # KİTLE 2026-12-08. Hafta sonu takım bütünlüğü yok, kimse geceye
-                               # zorlanmaz → her zaman sağlanabilir (gece rotasyonuna BAĞLI DEĞİL).
+                               # 2026-12-07 (kullanıcı): gold W45 Cmt gece talep 3, 5 gececi çalıştı —
+                               # hafta sonu bandı ±HS_TOL(2) içinde kaldığı için cezası bile yoktu.
+                               # "İhtiyaç 3 ise 3'ü devam, gerisi off" → H20I'da Cmt gece ya da off.
+                               # Hafta sonu takım bütünlüğü yok, kimse geceye zorlanmaz → her zaman
+                               # sağlanabilir (gece lokasyon rotasyonuna BAĞLI DEĞİL).
 HS_GECE_BUFFER   = 0           # hafta sonu gece üst sınırının toleransı (0 → atanan ≤ talep)
 W_HS_BAND       = 25           # hafta sonu bandı DIŞINDAKİ her eksik/fazla kişi için EK ceza
 W_GECE_BAND     = 25           # hafta içi gece bandı DIŞINDAKİ her eksik/fazla kişi için EK ceza
@@ -301,11 +305,35 @@ GECE_TAKIM_TOL     = 1
 # DEĞİL — gece 08:00'de biter, ertesi gün 09:00'da başlar = 25 saat ara.
 GECE_TEK_TIP_SERT  = True
 
+# ── TAKIM DIŞI AKŞAM / GECE (H19 · GOLD, kullanıcı 2026-12-03) ─────────────
+# Gold'da akşam ve gece vardiyaları TAKIM BÜTÜNLÜĞÜNE TABİ DEĞİL: başlangıcı
+# TAKIM_DISI_BAS ve sonrası olan vardiyalar + gece (GECE_BASLANGIC) takım tipi
+# sayılmaz. Bu tiplere üyeler TEK TEK gider (kitle gecesindeki gibi):
+#   • takımından ayrılabilir, W_TAKIM cezası YOK
+#   • o hafta hep aynı vardiyada kalır (H20 haftada tek tip)
+#   • akşam/gece adaleti aynen (H16D ayda ≤ MAX_AKSAM_HAFTA hafta, H20D)
+#   • H19C / H19D bu tipleri takım tipi olarak atlar → zirvesi küçük akşam tipleri
+#     için bütün bir takım harcanmaz (Kasım W49: 18/19/00 = 4 takım yeri → INFEASIBLE).
+# KAPI (kullanıcı 2026-12-03, "sabahtan akşam grubuna geçmemeli"): bu tiplere YALNIZ
+#   o hafta AKŞAM GRUBUNDAKİ takımın üyesi gider (takım tipi ≥ TAKIM_DISI_GRUP_BAS,
+#   ör. 15:00 / 17:00). Sabah takımındaki üye GİDEMEZ (sert).
+#   İstisnalar: (a) o hafta hiç akşam takım tipi yoksa (Kasım W49) kapı herkese açık
+#   (yoksa 18:00 kovası boş kalır, MIN_KOVA → INFEASIBLE) — raporlanır;
+#   (b) İngilizceci gece rotasyonu (H14F) gece için her takımdan gider.
+#   H19D: akşam takım tiplerinin zirvesine bu tiplerin ihtiyacı EKLENİR (açık cezası +
+#   tavan; ham taban DEĞİL) → gerekirse akşama ikinci takım gider.
+# Bugün 18:00 / 19:00 / 00:00 var; aralık bilerek açık (ileride 20:00 gelirse girer).
+TAKIM_DISI_AKSAM     = True     # False → eski davranış (akşam ve gece takım tipi)
+TAKIM_DISI_BAS       = "18:00"  # bu saatten (DAHİL) başlayan vardiyalar takım dışı (+ gece)
+TAKIM_DISI_GRUP_BAS  = "15:00"  # akşam grubu takım tipleri: bu saatten (DAHİL) başlayanlar
+
 # ════════════════════════════════════════════════════════════════════════
 # ══ İNGİLİZCECİ (H8 + H14F + H19) — english_flg = 1
 # ════════════════════════════════════════════════════════════════════════
 # Ekip kuralı (2026-11-17): hatta 24 saat İngilizceci olmalı. 11 İngilizceci var
-# (8 kitle, 3 gold); tabanlar önce kitlede.
+# (8 kitle, 3 gold — gold'da 1'i doğum izninde). GOLD KOPYASI (2026-11-25): hafta içi
+# akşam 1 + 08 bonus, takım kuralı sabah+akşam (H19H), hafta sonu kitleyle aynı hedef
+# düşük cezayla; gece_rotasyon listesi kitleyle BİREBİR aynı.
 # HAFTA İÇİ İngilizceci takımıyla çalışır (H19). İki istisna, ikisi de cezasız:
 #   • takımı sabah_grubu'ndaysa sabah_saat'e (08:00) geçebilir; akşam takımındaki geçemez
 #   • geceye giden takımından ayrılır
@@ -319,24 +347,44 @@ INGILIZCE = {
     'flag_kol': 'english_flg',
     'hafta_ici': {
         'sabah_saat': "08:00",     # İngilizcecinin sayıldığı / geçebileceği sabah başlangıcı
-        'sabah_min': 1,
+        # GOLD PAYI (kullanıcı 2026-11-25): 08 ihtiyacını KİTLE karşılıyor → gold'da
+        # taban yok (sabah_min 0), yalnız küçük BONUS (sabah_bonus, W_SABAH_BONUS).
+        # Bonus > 0 olduğu için H19'daki 08'e geçiş hakkı (en çok 1 kişi) AÇIK kalır.
+        'sabah_min': 0,
+        'sabah_bonus': 1,
         'sabah_grubu': ["07:00", "07:30", "08:30", "09:00", "09:30", "10:00", "10:30"],
         'aksam_grubu': ["15:00", "17:00", "18:00"],
-        # İhtiyaç (kitle + gold TOPLAM): akşam 2. İki model ayrı koştuğu için pay
-        # bölündü: kitle 1 + gold 1. aksam_bonus = kitle kolayına gelirse 2. kişi
-        # (W_AKSAM_BONUS küçük → zorlamaz; gold eksik kalırsa toplam yine dolar).
+        # İhtiyaç (kitle + gold TOPLAM): akşam 2 → kitle 1 + GOLD 1 (bonus yok).
         'aksam_min': 1,
-        'aksam_bonus': 1,
+        'aksam_bonus': 0,
         'gece_min': 1,
         # H19H TAKIM KURALI (SERT, ön kontrollü): her hafta akşam_grubu'na giden
         # takımlarda ≥ takim_aksam_min akşama uygun İngilizceci (sabahçı/kıdem/izin
         # düşülür). Günlük taban model aramasında kaçıyordu (iki takımın yer değişmesi
         # gerekiyor) → karar takım seçiminin içine alındı.
         'takim_aksam_min': 1,
+        # GOLD H19H SABAH TAKIMI (SERT, kullanıcı 2026-11-25): her hafta sabah_grubu ∪
+        # sabah_saat'e giden takımlarda ≥ takim_sabah_min İngilizceci. Akşam kuralıyla
+        # birlikte → "bir İngilizcecili takım sabah, BİR BAŞKASI akşam" (takım haftada
+        # tek tip, aynı takım ikisini birden sağlayamaz). Takım 08'de değilse içinden
+        # 1 İngilizceci 08'e geçebilir (sabah_bonus).
+        'takim_sabah_min': 1,
+        # GECE HAFTASI (bu modelin gece_rotasyon haftası): bir İngilizceci takımından
+        # ayrılıp geceye gider → sabah ya da akşamdan biri boş kalır (kullanıcı kabul).
+        # Hangi takım kuralı o hafta DÜŞSÜN: "sabah" (akşam gold'un asıl payı) | "aksam" | None
+        'gece_haftasi_dusen': "sabah",
         # İngilizcecili takım ayda en fazla bu kadar hafta akşam_grubu'na gider
         # (yük hep aynı takıma yığılmasın). 15:00 H16D/H20D'ye girmiyor → tek koruma bu.
-        'takim_aksam_tavan': 3,
+        # Bu takımlar H19I'nın genel TAKIM_AKSAM_TAVAN'ından MUAF, tavanları bu (kullanıcı 2026-11-25).
+        # "oto" (2026-12-02, kullanıcı: yapı İngilizceci SAYISINDAN bağımsız olsun):
+        #   tavan = ceil(akşam kuralı kurulan hafta ÷ İngilizcecili takım sayısı)
+        #   ör. 5 hafta: 2 takım → 3 · 3 takım → 2 · 5 takım → 1. Tanık tutmazsa 1'er artırılır.
+        #   Sayı yazılırsa (ör. 3) sabit tavan (eski davranış); None → tavan yok.
+        'takim_aksam_tavan': "oto",
     },
+    # GOLD HAFTA SONU (seçenek A, kullanıcı 2026-11-25): kitleyle AYNI hedefler, iki model
+    # bağımsız → kitlenin boş bıraktığı günü gold tamamlar; bazı günler 2 olabilir
+    # (fazlalık eksikten iyi). Eksik cezası kitleden DÜŞÜK (W_EKSIK_HAFTA_SONU).
     'hafta_sonu': {                # hafta sonu takım bütünlüğü yok → İngilizceci serbest yerleşir
         'sabah_saat': "08:00",
         'sabah_min': 1,
@@ -368,10 +416,13 @@ INGILIZCE = {
     # da hafta içi gece Pzt–Cum tek kişi. Bedeli: gece kişisinin hafta içi izni
     # varsa o gece BOŞ kalır (ikinci kişi giremez). None → tavan yok (W_FAZLA_GECE işler).
     'gece_max': 1,
+    # GECE COVERAGE DIŞI (kullanıcı 2026-12-18): İngilizceci gece çalışınca normal gece ihtiyacından
+    # DÜŞMEZ → ihtiyaç İngilizceci olmayanlarla dolar (gece 1 ise 1 normal + 1 İngilizceci).
+    'gece_coverage_disi': True,
     # Tabanda eksik kalan her İngilizceci (gün başına). Hafta içi > hafta sonu:
     # fire vermek gerekirse HAFTA SONUNDAN verilsin (kullanıcı 2026-11-24).
     'W_EKSIK_HAFTA_ICI': 1000,
-    'W_EKSIK_HAFTA_SONU': 300,
+    'W_EKSIK_HAFTA_SONU': 100,   # GOLD: kitle 300 → gold 100 (tamamlayıcı taraf)
     'W_YANLIS_GUN': 300,     # başka modelin gece gününde gece çalışan her İngilizceci
     'W_ARDISIK_GECE': 800,   # aynı İngilizceci arka arkaya 2 hafta gece (önceki ayın son haftası dahil);
                              #   < W_EKSIK_HAFTA_ICI → gece boş kalacaksa yine gidebilir (son çare)
@@ -379,9 +430,11 @@ INGILIZCE = {
     # girmez; Cmt gecesini önce o alır (alamazsa W_CMT_GECE ceza, başkası girer).
     'gece_hafta_kurali': True,
     'W_CMT_GECE': 300,
-    'W_IKINCI_GECE_HAFTA': 900,   # aynı İngilizceci ayda 2. (ve sonraki) hafta içi gece haftası
-                                  #   < boş gece (W_EKSIK_HAFTA_ICI/gün) → kişi yetmezse yine verilir
     'W_AKSAM_BONUS': 5,      # akşamda aksam_min üstü bonus kişi eksikse (gün başına; küçük tut)
+    'W_SABAH_BONUS': 50,     # GOLD: sabah_saat'te sabah_min üstü bonus kişi eksikse (gün başına).
+                             #   2026-12-02: 5 → 50. 5'te kapasite olsa da 08 boş kalıyordu (13 Kas);
+                             #   50 > coverage eksik (25) → İngilizceci müsaitse 08'e geçer, değilse
+                             #   küçük ceza, plan bozulmaz (W_EKSIK_HAFTA_ICI 1000'in çok altında).
     'W_FAZLA_GECE': 50,      # bu modelin gece gününde gece_min ÜSTÜ her İngilizceci
                              #   (İngilizceci normal gece nöbetçisi gibi harcanmasın)
                              #   gece_max = gece_min (1) iken etkisiz; gece_max 2+ ise işler
@@ -415,11 +468,6 @@ GECE_GECMIS = {
 # ════════════════════════════════════════════════════════════════════════
 # ══ SERT KURALLAR — KİŞİ (kıdem / hafta sonu off / haftalık off / mesai)
 # ════════════════════════════════════════════════════════════════════════
-# DAVRANIŞ FLAG'LERİ
-#   sabah_calisir_flg=1   → yalnız aynı gün biten, bitişi ≤20:00 vardiya (H13)
-#   aksam_calisamaz_flg=1 → başlangıcı ≤ AKSAM_SON_BASLANGIC; sonrası ve gece yasak (H13)
-#   gece_calisamaz_flg=1  → 00:00 başlayan vardiya yasak (H14B)
-AKSAM_SON_BASLANGIC = "15:00"              # aksam_calisamaz_flg=1 → bu saate kadar (dahil) başlayabilir
 MIN_KIDEM_AY     = 6           # H14B: kıdemi bu AYDAN AZ olan agent GECE (00:00) çalışamaz.
                                # Kaynak df_kidem.kidem_ay (ondalıklı ay, ör. 9.83).
                                # df_kidem yoksa kural KURULMAZ (geriye uyumlu).
@@ -662,30 +710,21 @@ AKSAM_BASLANGIC = "17:00"      # başlangıcı bundan SONRA = "akşam"; gece (00
 FAIR_AKSAM_HAFTA = None        # agent başına adil akşam/gece HAFTA sayısı (H20 haftalık tiple uyumlu)
                                # → ceil(Σ hafta zirve akşam/gece talebi ÷ geç vardiyaya girebilen agent), H20D
 MAX_AKSAM_HAFTA  = 2           # SERT tavan: agent ay içinde en fazla bu kadar hafta akşam/gece (H16D)
-# GECE HAFTASI DÜZENİ (H20I, iş birimi kuralı 2026-12-04; KİTLE 2026-12-08): normal agent bir hafta
-# gece (GECE_BASLANGIC) yapıyorsa Pzt–Cum HER GÜN gece (hafta içi off yok, resmi tatil dahil).
+# GECE HAFTASI DÜZENİ (H20I, iş birimi kuralı 2026-12-04): normal agent bir hafta gece
+# (GECE_BASLANGIC) yapıyorsa Pzt–Cum HER GÜN gece (hafta içi off yok, resmi tatil dahil).
 # Cmt: GECE ya da OFF (gündüz yasak) — Cmt gece ise Pazar OFF, Cmt off ise Pazar ihtiyaç
-# varsa GECE DIŞI bir vardiyada çalışır; Pazar gecesini başkası alır. Cmt gece sayısı
-# HS_GECE_UST_SERT ile ≤ talep. Hamile-süt / İngilizceci kapsam dışı.
-# MESAİYE KALAMAZ (2026-12-08): Pzt–Per gece, CUMA OFF, Cmt GECE (zorunlu), Pazar OFF (5 gün).
+# varsa GECE DIŞI bir vardiyada çalışır; Pazar gecesini başkası alır (2026-12-07). Cmt gece sayısı HS_GECE_UST_SERT ile ≤ talep. Mesaiye kalamaz / hamile-süt / İngilizceci kapsam dışı.
 GECE_HAFTA_KESINTISIZ = True   # False → H20I kurulmaz
-GECE_HAFTA_CMT_ONCELIK = True  # True → Cmt gecesini ÖNCE o haftanın gececileri alır: gececi olmayan
-                               #   Cmt gecesine ancak TÜM gececiler Cmt gece çalışıyorsa girer (SERT).
-                               #   2026-12-08 kitle koşusu: 8 gececinin 7'si Cmt off, Cmt 00'ı Cuma off'lu
-                               #   5 kişi NORM ile aldı (gececiye 6. gün = mesai → model ucuzu seçti).
 GECE_HAFTA_OFF_T_ENGEL = True  # True → Pzt–Cum'da off_t (yumuşak talep) olan kişi o hafta geceye
                                #   atanmaz (izin/off_t2 zaten engelliyor: o gün x açılmıyor)
-                               # İngilizceci MUAF — kendi gece rotasyonu (H14F).
-                               # Mesaiye kalamaz için Pzt–Per + Cmt'ye bakılır (Cuma zaten off).
-                               # GECE_ROTASYON BOŞSA gece takım tipi: H20I'nın gece kişisi
-                               #   olamayacağı üye (Pzt–Cum izin/off_t2/off_t) gece takımından
-                               #   ayrılabilir (H19 kapısı h20i_gece_engel) → INFEASIBLE olmaz.
+                               # GOLD (2026-12-07): İngilizceci MUAF — kendi gece rotasyonu (H14F)
+                               #   hafta içi + hafta sonu gecesini birlikte tutuyor; H16D/H14C'den de muaf.
 
 # ── 5) GEÇMİŞ GEÇ VARDİYA (H19B, takım bazlı) ─────────────────────────
 # GEÇMİŞ GEÇ-VARDİYA ADALETİ (H19B) — df_gecmis'ten
 GEC_BASLANGIC = "15:00"        # bu saatten İTİBAREN başlayan vardiya "geç" sayılır (gece dahil)
-W_GECMIS      = 5              # takımın geçmiş geç vardiya oranı ortalamadan ne kadar sapıyorsa:
-                               # üstündeyse geç tipe ceza, altındaysa ödül. 0 → devre dışı.
+W_GECMIS      = 5              # geçmişte adil payın üstünde geç vardiya yapmış takıma,
+                               # bu ay geç tipe atanırsa ceza. 0 → devre dışı.
 
 # ════════════════════════════════════════════════════════════════════════
 # ══ TAKIM (H19 / H19D / H19E)
@@ -727,9 +766,9 @@ W_TAKIM      = 2               # takımdan ayrılan her (üye, hafta) için ceza
 # ayın ilk günü yerinden oynatmak gerekir. Bütünlük ertesi hafta geri gelir.
 SINIR_TIP_KILIT = True         # False → kilit kurulmaz, H19/H19C/H19D eskisi gibi
 W_SINIR_MOD     = 10           # önceki ayda İZİNLİ/OFF olan üyenin YUMUŞAK çekimi:
-                               # sırayla (a) takımının sınır haftasındaki en sık tipi,
-                               # (b) kişiye uymuyorsa kendi son çalıştığı gün (sınır
-                               # haftasından önceki günler). O tipten sapma başına ceza.
+                               # sırayla (a) kendi son çalıştığı gün (sınır haftasından
+                               # önceki günler), (b) takımının sınır haftasındaki en
+                               # sık tipi. O tipten sapma başına ceza.
                                # NEDEN SERT DEĞİL: kilitli + moda çivili bir hafta, tip
                                # dağılımını tamamen veriden alır. Eylül talebi Ağustos
                                # dağılımıyla uyuşmazsa gece kovasının SERT bandı
@@ -762,7 +801,7 @@ TIP_FAZLA_ORANSAL  = True      # H19D (2026-11-27): tavana haftalık FAZLANIN o 
                                #    mip_ihtiyac koşusunda fazla 100-167 → UNKNOWN (W48 boşluk 8).
                                #    Normal koşuda fazla küçük (~20-60) → tavan tip başına 3-9 gevşer.
                                #    False → eski davranış (sabit BUFFER).
-TIP_MIN_TAKIM      = True     # H19D: talebi olan her tipe ≥1 takım (False → kural yok)
+TIP_MIN_TAKIM      = True      # H19D: talebi olan her tipe ≥1 takım (False → kural yok)
 TIP_MIN_TAKIM_ESIK = 1         # H19D: zirvesi bundan küçük tip muaf (1 → talebi olan her tip)
 
 # ── TAKIM AKŞAM TAVANI (H19I) — TÜM takımlar ──────────────────────────
@@ -1245,50 +1284,6 @@ if df_off_gecmis is not None:
     print(df_off_gecmis.head())
 else:
     print("df_off_gecmis yok (off_t önceliği devre dışı — herkes sabit W_OFF_T, H7B)")
-
-
-# %% [HÜCRE 3F] — FLAG DÜZENLE (davranış flag'leri) ───────────────────
-# Kişi kısıtları yalnız davranış flag'lerinden okunur. IT yeni kolonları
-# (aksam_calisamaz_flg vb.) henüz vermiyorsa bugünkü kolonlardan türetilir:
-#   hamile/süt               → h.sonu, sabah, akşam, gece, mesai = 1
-#   uydu (İngilizceci hariç) → akşam, gece = 1; sabah = 0 (15:00'e kadar başlayabilir)
-_FLAGLER = ["hafta_sonu_calisamaz_flg", "sabah_calisir_flg", "aksam_calisamaz_flg",
-            "gece_calisamaz_flg", "mesaiye_kalamaz_flg"]
-
-
-def _flag_kol(df, kol):
-    """kolon 1 mi (kolon yoksa hepsi False)."""
-    if kol not in df.columns:
-        return pd.Series(False, index=df.index)
-    return pd.to_numeric(df[kol], errors="coerce").fillna(0).astype(int) == 1
-
-
-FLAG_TURET = "aksam_calisamaz_flg" not in df_agents.columns   # IT yeni flag'leri vermiyor → türet
-_fl_once = {k: int(_flag_kol(df_agents, k).sum()) for k in _FLAGLER}
-_fl_hs = _flag_kol(df_agents, "hamile_flg") | _flag_kol(df_agents, "sut_izni_flg")
-_fl_uydu = ((df_agents["working_main_group"].astype(str).str.strip() == "uydu_lokasyonlar")
-            & ~_flag_kol(df_agents, INGILIZCE["flag_kol"]))
-_fl_uydu_sabah = 0
-if FLAG_TURET:
-    for _kol, _ek in {"hafta_sonu_calisamaz_flg": _fl_hs, "sabah_calisir_flg": _fl_hs,
-                      "aksam_calisamaz_flg": _fl_hs | _fl_uydu,
-                      "gece_calisamaz_flg": _fl_hs | _fl_uydu,
-                      "mesaiye_kalamaz_flg": _fl_hs}.items():
-        df_agents[_kol] = (_flag_kol(df_agents, _kol) | _ek).astype(int)
-    _m = _fl_uydu & ~_fl_hs                                    # uydu sabahçı değil (hamile/süt hariç)
-    _fl_uydu_sabah = int((_m & _flag_kol(df_agents, "sabah_calisir_flg")).sum())
-    df_agents.loc[_m, "sabah_calisir_flg"] = 0
-else:
-    for _kol in _FLAGLER:
-        if _kol not in df_agents.columns:
-            df_agents[_kol] = 0
-
-print(f"flag düzenle: {'TÜRETİLDİ (IT yeni kolonları yok)' if FLAG_TURET else 'IT kolonları kullanıldı'}"
-      f"  |  hamile/süt {int(_fl_hs.sum())}  |  uydu (İngilizceci hariç) {int(_fl_uydu.sum())}")
-for _kol in _FLAGLER:
-    print(f"  {_kol:<26}: {_fl_once[_kol]:>4} → {int(_flag_kol(df_agents, _kol).sum()):>4}")
-if _fl_uydu_sabah:
-    print(f"  uydu sabah flag'i 1 → 0: {_fl_uydu_sabah} kişi (akşam/gece yasağıyla yönetiliyor)")
 
 
 # %% [HÜCRE 4] — KUYRUĞA SÜZ ────────────────────────────────────────────
@@ -2380,18 +2375,23 @@ cov = {}
 _kt_hs_band, _kt_gece_band = [], []           # yalnız açık SERT bandlar varsayıma bağlanır
 _kt_gece_ust = []                             # GECE_UST_SERT: hafta içi gece üst sınırı
 _kt_hs_gece_ust = []                          # HS_GECE_UST_SERT: hafta sonu gece üst sınırı
-_gece_ust_acik = (GECE_UST_SERT and not GECE_COVERAGE_SERT
-                  and bool(GECE_ROTASYON_SERT and GECE_ROTASYON))   # rotasyon kapalı → gece takım tipi
+_gece_ust_acik = (GECE_UST_SERT and not GECE_COVERAGE_SERT      # gece takım tipi DEĞİLSE kurulur:
+                  and (TAKIM_DISI_AKSAM                          #   takım dışı akşam/gece (2026-12-07) ya da
+                       or bool(GECE_ROTASYON_SERT and GECE_ROTASYON)))   #   gece lokasyon rotasyonu açık
 coverage_band_sapma = {}                     # (tarih,vardiya) → band dışı sapma IntVar
 _band_kova_say = {'hafta_sonu': 0, 'gece': 0}
 n_eksik = 0                                   # eksik cezası konan kova sayısı (özet için)
 n_eksik_sur = 0                               # surplus ayrımlı (hafta içi) kova sayısı
 n_min = 0                                     # MIN_KOVA sert tabanı konan kova sayısı
+_eng_gece_disi_kova = 0                       # İngilizceci sayılmayan gece kovası (özet için)
 for (ds, v), kisi in talep.items():
     katilan = []                              # bu çiftte değişkeni olan agentlar
+    _eng_disi = (INGILIZCE.get("gece_coverage_disi") and eng_agents
+                 and saat[(ds, v)][0] in GECE_BASLANGIC)   # gece: İngilizceci ek kişi, sayılmaz
     for a in AGENTS:
-        if (a, ds, v) in x:
+        if (a, ds, v) in x and not (_eng_disi and a in eng_agents):
             katilan.append(x[(a, ds, v)])
+    _eng_gece_disi_kova += int(bool(_eng_disi))
     atanan = sum(katilan)
     _hs = dt.date.fromisoformat(ds).weekday() >= 5
     # Sert anahtar açıksa eski band; kapalıysa aşağıda band dışına EK ceza.
@@ -2465,12 +2465,15 @@ _tes_ekle("H10_gece_ust_sinir", *_kt_gece_ust)
 _tes_ekle("H10_hs_gece_ust_sinir", *_kt_hs_gece_ust)
 if _gece_ust_acik:
     print(f"hafta içi gece ÜST sınırı [SERT]: {len(_kt_gece_ust)} kova, atanan ≤ talep + {GECE_BUFFER}")
+if HS_GECE_UST_SERT:
+    print(f"hafta sonu gece ÜST sınırı [SERT]: {len(_kt_hs_gece_ust)} kova, atanan ≤ talep + {HS_GECE_BUFFER}")
 elif GECE_UST_SERT and not GECE_COVERAGE_SERT:
     print("⚠ GECE_UST_SERT açık ama gece lokasyon rotasyonu KAPALI (GECE_ROTASYON boş) → "
           "gece takım tipi, üst sınır KURULMADI")
-if HS_GECE_UST_SERT:
-    print(f"hafta sonu gece ÜST sınırı [SERT]: {len(_kt_hs_gece_ust)} kova, atanan ≤ talep + {HS_GECE_BUFFER}")
 
+print(f"gece İngilizceci coverage DIŞI: {_eng_gece_disi_kova} gece kovası → İngilizceci ek kişi, "
+      f"ihtiyaç normal kişilerle dolar" if _eng_gece_disi_kova else
+      "gece İngilizceci coverage dışı: KAPALI (İngilizceci gece ihtiyacına sayılır)")
 print(f"coverage: {len(cov)} çift (serbest ±{SERBEST_COVERAGE}, ağır eşik ±{AGIR_ESIK}; "
       f"genel sapma konveks cezalı)")
 print(f"  hafta sonu ±{HS_TOL}: {'SERT' if HS_COVERAGE_SERT else 'ESNEK'} "
@@ -2579,26 +2582,7 @@ for a in sabah_agents:
                 model.Add(x[(a, ds, v)] == 0)      # bu vardiyada çalışamaz
                 n += 1
 
-print(f"yalnız sabah (bitiş ≤20:00) agent: {len(sabah_agents)}  |  yasaklanan (agent,gün,vardiya): {n}")
-
-# aksam_calisamaz_flg=1 → başlangıcı AKSAM_SON_BASLANGIC'ten sonra olan vardiya yasak
-# (gece de: dakika("00:00") = 1440 > sınır)
-AKSAM_SINIR = dakika(AKSAM_SON_BASLANGIC)
-aksam_yasak_agents = set()
-for _, row in df_tam.iterrows():
-    if pd.to_numeric(row.get("aksam_calisamaz_flg", 0), errors="coerce") == 1:
-        aksam_yasak_agents.add(str(row["agent_user_code"]).strip())
-
-n = 0
-for a in aksam_yasak_agents:
-    for ds in PLAN_GUNLER:
-        for v in gun_vardiyalari[ds]:
-            if (a, ds, v) in x and dakika(saat[(ds, v)][0]) > AKSAM_SINIR:
-                model.Add(x[(a, ds, v)] == 0)
-                n += 1
-
-print(f"akşam çalışamaz (başlangıç ≤{AKSAM_SON_BASLANGIC}) agent: {len(aksam_yasak_agents)}  |  "
-      f"yasaklanan (agent,gün,vardiya): {n}")
+print(f"sabah çalışan agent: {len(sabah_agents)}  |  yasaklanan (agent,gün,vardiya): {n}")
 
 
 # %% [HÜCRE 14] — HAMİLE / SÜT: HAFTA SONU ÇALIŞAMAZ ──────────────────
@@ -2646,20 +2630,6 @@ print(f"hafta sonu yasaklı agent (hamile/süt): {len(hafta_sonu_yasak)}  |  "
 GECE_TIPLERI = set(GECE_BASLANGIC)                 # {"00:00", "24:00"}
 junior_agents = set()                              # kıdemi yetersiz agentlar
 tip_yasak = set()                                  # (agent, vardiya başlangıcı) → o tip YASAK
-
-# gece_calisamaz_flg=1 → 00:00 başlayan vardiya yasak (kıdemden bağımsız)
-gece_flag_agents = {str(r["agent_user_code"]).strip() for _, r in df_tam.iterrows()
-                    if pd.to_numeric(r.get("gece_calisamaz_flg", 0), errors="coerce") == 1}
-_ngf = 0
-for a in gece_flag_agents:
-    for ds in PLAN_GUNLER:
-        for v in gun_vardiyalari[ds]:
-            if (a, ds, v) in x and saat[(ds, v)][0] in GECE_TIPLERI:
-                model.Add(x[(a, ds, v)] == 0)
-                _ngf += 1
-    for _t in GECE_TIPLERI:
-        tip_yasak.add((a, _t))
-print(f"gece çalışamaz flag'i: {len(gece_flag_agents)} agent → {_ngf} (agent,gün,vardiya) gece yasağı")
 
 if df_kidem is not None and MIN_KIDEM_AY:
     _kidem_map = dict(zip(df_kidem["agent_user_code"],
@@ -2721,8 +2691,7 @@ if df_kidem is not None and MIN_KIDEM_AY:
         _mus = sum(1 for a in AGENTS
                    if (a, ds, v) in x and a not in junior_agents
                    and not (a in hafta_sonu_yasak and _hs)
-                   and a not in sabah_agents       # sabahçı geceye giremez (H13)
-                   and a not in aksam_yasak_agents and a not in gece_flag_agents)
+                   and a not in sabah_agents)      # sabahçı geceye giremez (H13)
         if _mus < _alt:
             _gece_sorun.append((ds, v, kisi, _alt, _mus))
     if _gece_sorun:
@@ -2737,9 +2706,6 @@ if df_kidem is not None and MIN_KIDEM_AY:
 else:
     print(f"kıdem/gece kuralı: KAPALI "
           f"({'df_kidem yok' if df_kidem is None else 'MIN_KIDEM_AY=0'})")
-
-# geceye hiç yazılamayanlar (havuz hesapları bunu okur)
-gece_yasak_agents = junior_agents | gece_flag_agents | aksam_yasak_agents | sabah_agents
 
 # ── GENEL TİP YASAĞI: agent o TİPTE hiç çalışamıyorsa H19 kapısını aç ──
 # Yukarıdaki kıdem kuralı tip_yasak'a SADECE gece tiplerini yazıyordu. Aynı boşluk
@@ -2768,10 +2734,8 @@ def _kova_calisabilir(a, ds, v):
     bas, bit = saat[(ds, v)]
     if a in sabah_agents and not (dakika(bas) < dakika(bit) and dakika(bit) <= LIMIT):
         return False                               # H13
-    if a in aksam_yasak_agents and dakika(bas) > AKSAM_SINIR:
-        return False                               # H13 akşam çalışamaz
-    if (a in junior_agents or a in gece_flag_agents) and bas in GECE_TIPLERI:
-        return False                               # H14B kıdem / gece flag'i
+    if a in junior_agents and bas in GECE_TIPLERI:
+        return False                               # H14B
     if a in hafta_sonu_yasak and dt.date.fromisoformat(ds).weekday() >= 5:
         return False                               # H14 (hafta içi döngüde tetiklenmez)
     return True
@@ -2933,7 +2897,7 @@ else:
         _hav14 = gece_havuz.get(_wk14, [])
         _kov14 = sorted(_14c_gece.get(_wk14, []))
         _yap14 = [a for a in _hav14                       # gece FİİLEN yapabilenler
-                  if a not in gece_yasak_agents]
+                  if a not in junior_agents and a not in sabah_agents]
         if not _kov14:
             _14c_ozet.append((_wk14, _lok14, 0, len(_hav14), len(_yap14), 0, 0,
                               "o hafta hafta içi gece kovası YOK → kısıt kurulmadı"))
@@ -3046,7 +3010,8 @@ else:
 #   (c) YUMUŞAK: gece İngilizcecisi BU MODELİN günü → gecede ≥ gece_min İngilizceci
 #   (d) YUMUŞAK: BAŞKA modelin günü → gecede çalışan her İngilizceci cezalı
 #   (e) YUMUŞAK: aynı İngilizceci arka arkaya 2 hafta gece (önceki ayın son haftası dahil)
-#   (b') YUMUŞAK, küçük: akşamda aksam_min üstü aksam_bonus kişi (W_AKSAM_BONUS)
+#   (b') YUMUŞAK, küçük: sabah/akşamda min üstü bonus kişi (W_SABAH_BONUS / W_AKSAM_BONUS)
+#        GOLD: sabah_min 0 + sabah_bonus 1 → 08'de taban yok, küçük bonus
 #   (f) YUMUŞAK: bu modelin gece gününde gece_min ÜSTÜ her İngilizceci (W_FAZLA_GECE)
 #   (g) SERT: her gece (her gün) en çok gece_max İngilizceci (None → yok)
 # Haftalık takım akşam kuralı + aylık takım tavanı H19H'de (takım seçimine bağlı).
@@ -3092,7 +3057,7 @@ _eng_kurulamadi = []           # (gün, kalem) → o gün o kalemde açık vardi
 _eng_yanlis = []               # (d) cezalı x değişkenleri
 _eng_onceki_gece = {}          # agent → önceki ayda gece çalıştığı ISO haftalar
 _eng_ardisik_n = 0
-eng_bonus = {}                 # gün → akşam bonus hedefi (aksam_min üstü; rapor)
+eng_bonus = {}                 # (gün, kalem) → bonus hedefi (sabah/aksam_min üstü; rapor)
 _eng_fazla_gece_n = 0          # (f) kurulan gece fazlası terimi
 _kt_eng_gmax = []              # (g) gece tavanı kısıtları (TESHIS için)
 if eng_agents:
@@ -3114,21 +3079,27 @@ if eng_agents:
                             and not _bizim_gece):
                         _eng_yanlis.append(x[(a, ds, v)])          # (d)
         for _k, _mn in _hedef.items():                             # (a)(b)(c)
-            if _mn <= 0:
+            # (b') bonus: sabah_bonus / aksam_bonus (gece yok). GOLD: sabah_min 0 +
+            # sabah_bonus 1 → taban YOK, yalnız küçük bonus kurulur.
+            _bn = _ea.get(f"{_k}_bonus", 0) if _k != "gece" else 0
+            if _mn <= 0 and _bn <= 0:
                 continue
-            eng_taban[(ds, _k)] = _mn
+            if _mn > 0:
+                eng_taban[(ds, _k)] = _mn
             if not _xs[_k]:
-                _eng_kurulamadi.append((ds, _k))
+                if _mn > 0:
+                    _eng_kurulamadi.append((ds, _k))
                 continue
-            _e = model.NewIntVar(0, _mn, f"engeks_{_k}_{ds}")
-            _bn = _ea.get("aksam_bonus", 0) if _k == "aksam" else 0
-            if _bn > 0:                                            # (b') akşam bonusu
-                _eb = model.NewIntVar(0, _bn, f"engbon_{ds}")
-                model.Add(sum(_xs[_k]) + _e + _eb >= _mn + _bn)    # önce ucuz _eb dolar
-                amac.append(_E.get("W_AKSAM_BONUS", 0) * _eb)
-                eng_bonus[ds] = _bn
+            _e = model.NewIntVar(0, max(0, _mn), f"engeks_{_k}_{ds}")
+            if _bn > 0:                                            # (b') bonus
+                _eb = model.NewIntVar(0, _bn, f"engbon_{_k}_{ds}")
+                model.Add(sum(_xs[_k]) + _e + _eb >= max(0, _mn) + _bn)   # önce ucuz _eb dolar
+                amac.append(_E.get(f"W_{_k.upper()}_BONUS", 0) * _eb)
+                eng_bonus[(ds, _k)] = _bn
             else:
                 model.Add(sum(_xs[_k]) + _e >= _mn)
+            if _mn <= 0:
+                continue                                           # taban yok → eksik cezası yok
             _w_eks = (_E["W_EKSIK_HAFTA_SONU"] if dt.date.fromisoformat(ds).weekday() >= 5
                       else _E["W_EKSIK_HAFTA_ICI"])
             amac.append(_w_eks * _e)
@@ -3209,25 +3180,6 @@ if eng_agents:
                     _eng_cmt_n += 1
         _tes_ekle("H14F_ingilizceci_gece_hafta", *_kt_eng_gh)
 
-    # (i) ayda en çok 1 hafta içi gece haftası (yumuşak): 2. haftadan itibaren ceza
-    _eng_ikinci_n = 0
-    if _E.get("W_IKINCI_GECE_HAFTA"):
-        for a in eng_agents:
-            _hg = []
-            for wk, gunler in sorted(haftalar.items()):
-                _xs = [x[(a, ds, v)] for ds in gunler if dt.date.fromisoformat(ds).weekday() < 5
-                       for v in gun_vardiyalari[ds]
-                       if (a, ds, v) in x and _eng_kalem(ds, v) == "gece"]
-                if _xs:
-                    _i = model.NewBoolVar(f"engig_{a}_{wk[0]}{wk[1]}")
-                    model.AddMaxEquality(_i, _xs)
-                    _hg.append(_i)
-            if len(_hg) > 1:
-                _fz = model.NewIntVar(0, len(_hg) - 1, f"engig2_{a}")
-                model.Add(_fz >= sum(_hg) - 1)
-                amac.append(_E["W_IKINCI_GECE_HAFTA"] * _fz)
-                _eng_ikinci_n += 1
-
     # ── RAPOR ────────────────────────────────────────────────────────
     print("=" * 100)
     print(f"H14F — İNGİLİZCECİ  ({len(eng_agents)} agent)")
@@ -3244,8 +3196,10 @@ if eng_agents:
     print(f"  başka modelin gece günü: {len(_eng_yanlis)} değişken cezalı "
           f"(ağ. {_E['W_YANLIS_GUN']})  |  ardışık gece haftası: {_eng_ardisik_n} terim "
           f"(ağ. {_E['W_ARDISIK_GECE']}; önceki ay gecesi olan: {len(_eng_onceki_gece)} kişi)")
-    print(f"  akşam bonusu (aksam_min üstü): {len(eng_bonus)} gün (ağ. "
-          f"{_E.get('W_AKSAM_BONUS', 0)})  |  gece fazlası: {_eng_fazla_gece_n} gün "
+    print(f"  bonus (min üstü): sabah {sum(1 for _g, _k in eng_bonus if _k == 'sabah')} gün "
+          f"(ağ. {_E.get('W_SABAH_BONUS', 0)}), akşam "
+          f"{sum(1 for _g, _k in eng_bonus if _k == 'aksam')} gün "
+          f"(ağ. {_E.get('W_AKSAM_BONUS', 0)})  |  gece fazlası: {_eng_fazla_gece_n} gün "
           f"(gece_min üstü her İngilizceci, ağ. {_E.get('W_FAZLA_GECE', 0)})")
     print(f"  gece tavanı [SERT]: her gece ≤{_E.get('gece_max')} İngilizceci  |  "
           f"{len(_kt_eng_gmax)} gün kısıtlı" if _E.get("gece_max") is not None
@@ -3253,8 +3207,6 @@ if eng_agents:
     print(f"  gece haftası: {_eng_gh_n} (agent,hafta) — Cmt gece ya da off + Pazar gecesi yok [SERT], "
           f"Cmt gecesi önceliği {_eng_cmt_n} terim (ağ. {_E.get('W_CMT_GECE')})"
           if _E.get("gece_hafta_kurali") else "  gece haftası kuralı: KAPALI")
-    print(f"  ayda 2. gece haftası: {_eng_ikinci_n} kişi için ceza kuruldu (ağ. {_E.get('W_IKINCI_GECE_HAFTA')})"
-          if _E.get("W_IKINCI_GECE_HAFTA") else "  ayda 2. gece haftası cezası: KAPALI")
     if _eng_kurulamadi:
         print(f"  ⚠ {len(_eng_kurulamadi)} (gün,kalem)'de açık vardiya YOK → taban kurulamadı:")
         for ds, _k in _eng_kurulamadi[:10]:
@@ -4104,52 +4056,23 @@ TAKIM_TIP_MIN_ORAN = 0.0   # SABİT — ayar DEĞİL (kullanıcı kuralı: 0 →
 # ÖLÇÜLDÜ (sentetik koşu, 2026-09-30): 10 kişilik takım vs gece bandı tavanı
 # talep(3)+GECE_BUFFER(3)=6 → model INFEASIBLE. Gerçek veride de aynı desen:
 # Ekim 2026'da gece talebi günde 3-5, en küçük takım 10+ kişi.
-# H20I KAPISI (2026-12-08): gece takım tipiyken (GECE_ROTASYON boş) H20I gece kişisini
-# Pzt–Cum HER GÜN geceye bağlar; Pzt–Cum'da izin/off_t2 (GECE_HAFTA_OFF_T_ENGEL ile off_t)
-# olan üye o hafta gece kişisi OLAMAZ. Takımı geceye giderse üye ne gece ne başka tip
-# çalışabilir → kota tutmaz → INFEASIBLE. Bu (üye, hafta) gece için "yapamaz" sayılır
-# (tip_yasak gibi): seçenek sayımına ve H19C kapasitesine girmez, ayrılma kapısı açılır;
-# H19E sınır kilidi de geceye kilitlemez. Kapsam H20I ile AYNI (mesaiye kalamaz,
-# hamile/süt, İngilizceci hariç). Rotasyon doluyken gece takım tipi değil → yalnız H19E okur.
-# Mesaiye kalamaz (2026-12-08): zorunlu günleri Pzt–Per + Cmt gece; resmi tatilde çalışamaz (H16).
-h20i_gece_engel = set()                            # (agent, hafta) → o hafta gece kişisi olamaz
-
-
-def _h20i_zorunlu_gunler(a, gunler):
-    """H20I'da gececinin MUTLAKA gece çalışacağı günler (normal: Pzt–Cum; mesaiye kalamaz: Pzt–Per + Cmt)."""
-    return [ds for ds in gunler
-            if dt.date.fromisoformat(ds).weekday() < (4 if a in mesai_yok else 5)
-            or (a in mesai_yok and dt.date.fromisoformat(ds).weekday() == 5)]
-
-
-if GECE_HAFTA_KESINTISIZ:
-    for a in AGENTS:
-        if a in hafta_sonu_yasak or a in eng_agents:
-            continue
-        _ot19 = off_soft_map.get(a, set())
-        for wk, gunler in haftalar.items():
-            _pc19 = [ds for ds in gunler if dt.date.fromisoformat(ds).weekday() < 5]
-            if not any((a, ds, v) in x and saat[(ds, v)][0] in GECE_BASLANGIC
-                       for ds in _pc19 for v in gun_vardiyalari.get(ds, [])):
-                continue                           # o hafta Pzt–Cum geceye zaten giremez
-            _zg19 = _h20i_zorunlu_gunler(a, gunler)
-            _gv19 = [any((a, ds, v) in x and saat[(ds, v)][0] in GECE_BASLANGIC
-                         for v in gun_vardiyalari.get(ds, []))
-                     and not (a in mesai_yok and dt.date.fromisoformat(ds) in _TATIL)
-                     for ds in _zg19]
-            if (not all(_gv19)
-                    or (GECE_HAFTA_OFF_T_ENGEL
-                        and any(dt.date.fromisoformat(ds) in _ot19 for ds in _zg19))):
-                h20i_gece_engel.add((a, wk))
-
-
-def _h19_yapamaz(a, wk, bas):
-    """üye o hafta bu tipte FİİLEN çalışamaz mı — H19 kapısı ve seçenek sayımı aynı ölçü."""
-    return ((a, wk, bas) not in agent_tip or (a, bas) in tip_yasak
-            or (bas in GECE_BASLANGIC and (a, wk) in h20i_gece_engel))
-
-
 _h19_gece_tip = set(GECE_BASLANGIC) if GECE_TAKIM_DISI else set()
+# TAKIM DIŞI AKŞAM/GECE (GOLD, H0 TAKIM_DISI_AKSAM): bu tipler de takımın seçenek
+# listesinden çıkar; üye tek tek gider (kapı + ceza muafiyeti aşağıda, tavan döngü sonunda).
+def _dk19(_t):
+    _h, _m = str(_t)[:5].split(":")
+    return int(_h) * 60 + int(_m)
+_tda_tip = (({t for t in TIP_SET if t not in GECE_BASLANGIC
+              and _dk19(t) >= _dk19(TAKIM_DISI_BAS)} | set(GECE_BASLANGIC))
+            if TAKIM_DISI_AKSAM else set())
+_h19_gece_tip = _h19_gece_tip | _tda_tip
+# hafta → o haftanın AKŞAM GRUBU takım tipleri (takım dışı tipler hariç, ≥ GRUP_BAS)
+_tda_ak = {wk: [t for t in hafta_tipler.get(wk, []) if t not in _tda_tip
+                and _dk19(t) >= _dk19(TAKIM_DISI_GRUP_BAS)]
+           for wk in haftalar} if _tda_tip else {}
+_tda_kapi_acik = sorted(wk for wk in haftalar if _tda_tip and not _tda_ak.get(wk)
+                        and wk not in tatil_haftalari and wk != KILIT_HAFTA)
+_tda_n_kapi = 0                # kurulan kapı kısıtı sayısı (üye×hafta×tip)
 _h19_cezali = []           # W_TAKIM cezası UYGULANACAK sapma değişkenleri
 _h19_gece_muaf = 0         # gece nöbetçisi olduğu için cezadan muaf (üye,hafta)
 takim_tip, takim_sapan = {}, {}
@@ -4171,7 +4094,8 @@ for T, uyeler in takimlar.items():
         _h19_tipler = [bas for bas in hafta_tipler.get(wk, [])   # gece HARİÇ
                        if bas not in _h19_gece_tip]
         _yapan19 = {bas: sum(1 for a in uyeler
-                             if not _h19_yapamaz(a, wk, bas))   # H20I gece engeli dahil
+                             if (a, wk, bas) in agent_tip
+                             and (a, bas) not in tip_yasak)
                     for bas in _h19_tipler}
         secenek = [bas for bas, _n19 in _yapan19.items() if _n19 >= _esik19]
         _h19_elenen += [(T, wk, bas) for bas, _n19 in _yapan19.items()
@@ -4204,9 +4128,8 @@ for T, uyeler in takimlar.items():
             #   (b) tip_yasak: değişken VAR ama sert kuralla 0'a çivili (H14B kıdem/gece).
             # (b) olmadan junior üye takımı geceye giderse hiçbir vardiyada çalışamaz
             # ve kota SERT olduğu için model INFEASIBLE olur.
-            #   (c) H20I gece engeli: gece takım tipiyken Pzt–Cum'da izin/off_t olan üye
-            #       gece kişisi olamaz (h20i_gece_engel) → takımı geceye giderse ayrılır.
-            yapamaz = [yv[bas] for bas in secenek if _h19_yapamaz(a, wk, bas)]
+            yapamaz = [yv[bas] for bas in secenek
+                       if (a, wk, bas) not in agent_tip or (a, bas) in tip_yasak]
             sv = model.NewBoolVar(f"sap_{a}_{wk[0]}{wk[1]}")
             takim_sapan[(a, wk)] = sv
             # GECE KAPISI (H14C): gece takım tipi olmadığı için geceye yazılan üye
@@ -4260,8 +4183,23 @@ for T, uyeler in takimlar.items():
                 if _gn19 is None:
                     _eng19 += [agent_tip[(a, wk, g)] for g in GECE_BASLANGIC
                                if (a, wk, g) in agent_tip]
+            # TAKIM DIŞI AKŞAM/GECE KAPISI (GOLD): bu tiplerde çalışan üye takımından
+            # ayrılır — kural gereği → W_TAKIM'dan MUAF (gece nöbetçisi gibi).
+            _tda19 = [agent_tip[(a, wk, t)] for t in sorted(_tda_tip)
+                      if (a, wk, t) in agent_tip]
+            # KAPI: yalnız takımı o hafta akşam grubundaysa (akşam takım tipi yoksa açık)
+            if _tda19 and _tda_ak.get(wk):
+                _aky19 = [yv[b] for b in secenek if b in _tda_ak[wk]]
+                for t in sorted(_tda_tip):
+                    if (a, wk, t) not in agent_tip:
+                        continue
+                    if a in eng_agents and t in GECE_BASLANGIC:
+                        continue                       # İngilizceci gece rotasyonu (H14F)
+                    _kt_h19.append(model.Add(agent_tip[(a, wk, t)] <= sum(_aky19))
+                                   if _aky19 else model.Add(agent_tip[(a, wk, t)] == 0))
+                    _tda_n_kapi += 1
             _hak19 = (list(yapamaz) + ([_gn19] if _gn19 is not None else [])
-                      + _eng19)
+                      + _eng19 + _tda19)
             if _hak19:
                 _kt_h19.append(model.Add(sv <= sum(_hak19)))   # hakkı olmayan durumda ayrılamaz
                 _h19_hak += 1                  # bu üyenin o hafta ayrılma HAKKI var
@@ -4271,7 +4209,7 @@ for T, uyeler in takimlar.items():
             # takımdan ayrılması KURAL GEREĞİ, model tercihi değil → W_TAKIM
             # yazılmaz. Ceza yazsaydık H24B'nin "takım bölünmesi" ölçüsü de
             # kirlenirdi. ReLU: ceza ≥ sapan − gece  (gece=1 iken sapan bedava).
-            _muaf19 = ([_gn19] if _gn19 is not None else []) + _eng19
+            _muaf19 = ([_gn19] if _gn19 is not None else []) + _eng19 + _tda19
             if not _muaf19:
                 _h19_cezali.append(sv)
             else:
@@ -4284,6 +4222,7 @@ for T, uyeler in takimlar.items():
 
 _tes_ekle("H19_takim_tek_tip", *_kt_h19)
 
+
 if _h19_cezali:
     amac.append(W_TAKIM * sum(_h19_cezali))
 
@@ -4294,7 +4233,9 @@ if _h19_cezali:
 _eng19_gs_n = 0
 _kt_19gs = []
 if eng19_sabah:
-    _smin19 = INGILIZCE["hafta_ici"].get("sabah_min", 0)
+    # GOLD: hak = sabah_min + sabah_bonus (gold sabah_min 0, bonus 1 → en çok 1 kişi geçer)
+    _smin19 = (INGILIZCE["hafta_ici"].get("sabah_min", 0)
+               + INGILIZCE["hafta_ici"].get("sabah_bonus", 0))
     for wk, _lst in eng19_sabah.items():
         _hak = model.NewIntVar(0, max(0, _smin19), f"engsh_{wk[0]}{wk[1]}")
         for _a, _gec, _dog, _mec in _lst if _smin19 >= 1 else []:   # min 0 → hak zaten 0
@@ -4313,12 +4254,23 @@ if eng_agents:
     print(f"  İngilizceci: takımı akşamda + kendisi yapamıyorsa MECBUREN "
           f"{INGILIZCE['hafta_ici']['sabah_saat']}  |  08'e geçiş sınırı [SERT] {_eng19_gs_n} hafta: "
           f"takımıyla 08'de olan / mecburi varsa kimse, yoksa en çok "
-          f"{INGILIZCE['hafta_ici'].get('sabah_min', 0)} kişi takımından ayrılır")
+          f"{INGILIZCE['hafta_ici'].get('sabah_min', 0) + INGILIZCE['hafta_ici'].get('sabah_bonus', 0)}"
+          f" kişi takımından ayrılır")
 if GECE_TAKIM_DISI:
     print(f"  GECE TAKIM TİPİ DEĞİL (H14C): {sorted(_h19_gece_tip)} takımın seçenek "
           f"listesinden çıkarıldı → hiçbir takım geceye atanmaz")
     print(f"    gece nöbetçisine ayrılma kapısı açıldı ve W_TAKIM cezasından MUAF: "
           f"{_h19_gece_muaf} (üye,hafta)")
+if _tda_tip:
+    print(f"  TAKIM DIŞI AKŞAM/GECE (GOLD): {sorted(_tda_tip)} takım tipi DEĞİL → üye tek tek "
+          f"gider, W_TAKIM'dan muaf, haftada tek tip (H20), adalet H16D/H20D")
+    print(f"    KAPI [SERT]: yalnız takımı akşam grubunda (tip ≥ {TAKIM_DISI_GRUP_BAS}) olan üye "
+          f"gider — {_tda_n_kapi} kısıt  |  İngilizceci gece rotasyonu muaf")
+    for _w in sorted(haftalar):
+        if _w in _tda_ak:
+            print(f"      {_w[0]}-W{_w[1]}: akşam takım tipleri {_tda_ak[_w] or '—'}"
+                  + ("  → KAPI AÇIK (akşam takım tipi yok, herkes gidebilir)"
+                     if _w in _tda_kapi_acik else ""))
 print(f"  seçenek ölçüsü: bir tip ancak takımın EN AZ "
       + ("1 üyesi" if TAKIM_TIP_MIN_ORAN <= 0
          else f"%{100 * TAKIM_TIP_MIN_ORAN:.0f} üyesi")
@@ -4331,10 +4283,6 @@ if _h19_elenen:
     _tk19 = sorted({_T for _T, _w, _b in _h19_elenen})
     print(f"    etkilenen takım: {len(_tk19)}  →  "
           f"{[takim_gor(_T, 24) for _T in _tk19[:5]]}")
-if GECE_HAFTA_KESINTISIZ:
-    print(f"  H20I gece engeli: {len(h20i_gece_engel)} (üye,hafta) gece kişisi olamaz "
-          + ("→ gece takım tipiyken ayrılma kapısı açık" if not GECE_TAKIM_DISI
-             else "(gece takım tipi değil → yalnız H19E kilidi okur)"))
 print(f"  sapma HAKKI olan (üye,hafta): {_h19_hak}/{len(takim_sapan)}  "
       f"(kalanında sv == 0 ZORUNLU → ayrılamaz)")
 if _h19_gevsek:
@@ -4367,8 +4315,8 @@ if _h19_gevsek:
 # ÖLÇÜ ORAN (gün sayısı değil): büyük takımın toplam günü doğal olarak fazla.
 #   oran[T,kutu]  = takımın o kutudaki gün sayısı ÷ takımın TOPLAM günü
 #   ortalama[kutu]= Σ o kutu günü ÷ Σ toplam gün        (ağırlıklı, tüm takımlar)
-#   katsayı[T,kutu] = round(W_GECMIS × (oran − ortalama) × 100)
-# İKİ YÖNLÜ: ortalamanın üstü ceza (+), altı ödül (−) → geçmişi düşük takım geç tipe çekilir.
+#   katsayı[T,kutu] = round(W_GECMIS × max(0, oran − ortalama) × 100)
+# TEK YÖNLÜ: ortalamanın altındaki takım 0 alır (ödül yok, sadece cezasızlık).
 # Ceza doğrudan takim_tip değişkeninin KATSAYISINA giriyor → yeni değişken YOK.
 # df_gecmis yoksa ya da W_GECMIS=0 ise hücre hiçbir şey yapmaz.
 _gec_dk = dakika(GEC_BASLANGIC)                    # "15:00" → 900
@@ -4411,7 +4359,7 @@ if df_gecmis is not None and W_GECMIS:
             continue                                          # geçmiş verisi yok → nötr
         for _k in ("aksam", "gece"):
             _oran = _tk.at[T, _k] / _tk.at[T, "top"]
-            _kat = round(W_GECMIS * (_oran - _ort[_k]) * 100)
+            _kat = round(W_GECMIS * max(0.0, _oran - _ort[_k]) * 100)
             if _kat:
                 gecmis_katsayi[(T, _k)] = _kat
     _n_gec = {"aksam": 0, "gece": 0}
@@ -4455,17 +4403,13 @@ if df_gecmis is not None and W_GECMIS:
                   f"   ({100 * (_ort[_kk] - _ort_ham[_kk]):+.1f} puan)")
     for _k, _ad in (("aksam", f"AKŞAM (≥{GEC_BASLANGIC}, gece hariç)"),
                     ("gece",  f"GECE  ({'/'.join(sorted(GECE_TIPLERI))})")):
-        _cz = {T: v for (T, kk), v in gecmis_katsayi.items() if kk == _k and v > 0}
-        _od = {T: v for (T, kk), v in gecmis_katsayi.items() if kk == _k and v < 0}
+        _cz = {T: v for (T, kk), v in gecmis_katsayi.items() if kk == _k}
         print(f"  {_ad:<34} ortalama %{100 * _ort[_k]:.1f}  |  "
-              f"cezalı takım {len(_cz)} · ödüllü takım {len(_od)} / {len(takimlar)}  |  "
+              f"cezalı takım {len(_cz)}/{len(takimlar)}  |  "
               f"{_n_gec[_k]} (takım,hafta,tip) terimi")
         if _cz:
             _ilk = sorted(_cz.items(), key=lambda kv: -kv[1])[:5]
             print(f"       en cezalı 5: {[(takim_lider(T), v) for T, v in _ilk]}")
-        if _od:
-            _ilk = sorted(_od.items(), key=lambda kv: kv[1])[:5]
-            print(f"       en ödüllü 5: {[(takim_lider(T), v) for T, v in _ilk]}")
 else:
     print("geç vardiya geçmiş adaleti: KAPALI "
           f"({'df_gecmis yok' if df_gecmis is None else 'W_GECMIS=0'})")
@@ -4501,7 +4445,8 @@ if df_gecmis_kisi is not None and GECE_GECMIS.get("enabled"):
     for a, _t in _gg_top.items():
         if _t > 0:
             gece_gecmis_oran[a] = float(_gg_gn.get(a, 0)) / float(_t)
-    _gg_uygun = {a for a in gece_gecmis_oran if a not in gece_yasak_agents}
+    _gg_uygun = {a for a in gece_gecmis_oran
+                 if a not in sabah_agents and a not in junior_agents}
     for _grp, _uy in (("ingilizceci", _gg_uygun & eng_agents),
                       ("normal", _gg_uygun - eng_agents)):
         if not _uy:
@@ -4595,9 +4540,7 @@ for _T, _uy in takimlar.items():
             for ds in _hi2)
         for _t2 in hafta_tipler.get(_wk2, []):
             _gunluk19c = [sum(1 for a in _uy
-                              if not (_t2 in GECE_BASLANGIC              # H20I gece engeli
-                                      and (a, _wk2) in h20i_gece_engel)
-                              and any(_kova_calisabilir(a, ds, v)
+                              if any(_kova_calisabilir(a, ds, v)
                                      for v in gun_vardiyalari[ds]
                                      if (ds, v) in talep and saat[(ds, v)][0] == _t2))
                           for ds in _hi2]
@@ -4769,6 +4712,7 @@ _fazla19d_rapor = {}                               # hafta → (Σ kapasite üst
 _mt19 = []                                         # (hafta, tip, zirve, sığan takım, en küçük)
 _mt19_atla = []                                    # kural kurulamayan (hafta, tip, zirve, n, sebep)
 _mt19_uygun = {}                                   # hafta → {tip: {sığan takım}} (ön kontrol)
+_tda_ek_rapor = {}                                 # hafta → (takım dışı zirve, {akşam tipi: ek})
 _19d_ozet = []                                     # (hafta, Σzirve, etkin üye, yapısal, açgözlü)
 if TIP_KAPASITE_SERT and takim_tip:
     # ETKİN boyut (H19C'de kuruldu): o haftanın en dar hafta içi gününde müsait üye.
@@ -4818,6 +4762,19 @@ if TIP_KAPASITE_SERT and takim_tip:
         # tanık: açgözlünün tip fazlaları — tavanla AYNI ölçüde (aşağıdaki _kap_ust)
         _gf19d = (_greedy_fazla_ust if TIP_FAZLA_KALABALIK_GUN
                   else _greedy_fazla).get(_wk, {})
+        # TAKIM DIŞI AKŞAM/GECE (GOLD): kapı açıkken 18/19/00 ihtiyacını akşam takımları
+        # karşılar → zirvesi akşam takım tiplerine zirve oranında EKLENİR (açık + tavan).
+        # Ham taban ve min takım ham zirvede kalır (sert risk eklenmez).
+        _ek19d = {}
+        _ak19d = [t for t in _tda_ak.get(_wk, []) if t in _zirve19d]
+        if _ak19d:
+            _ztda = max((sum(talep[(ds, v)] for v in gun_vardiyalari[ds]
+                             if (ds, v) in talep and saat[(ds, v)][0] in _tda_tip)
+                         for ds in _hi), default=0)
+            _zak = sum(_zirve19d[t] for t in _ak19d)
+            _ek19d = {t: (math.ceil(_ztda * _zirve19d[t] / _zak) if _zak > 0
+                          else math.ceil(_ztda / len(_ak19d))) for t in _ak19d}
+            _tda_ek_rapor[_wk] = (_ztda, dict(_ek19d))
         _kt19 = []
         _acik_tip = []                              # (tip, açık değişkeni) — konveks ceza için
         for _t, _z in _zirve19d.items():
@@ -4839,8 +4796,9 @@ if TIP_KAPASITE_SERT and takim_tip:
             # en dar günde kalıyor). Yedek zinciri H19C _greedy_fazla_ust ile AYNI.
             _kap_ust = sum(_etkin_ust.get((T, _wk, _t), _etk[T]) * takim_tip[(T, _wk, _t)]
                            for T in _sec_takim if (T, _wk, _t) in takim_tip)
-            _av = model.NewIntVar(0, _z, f"tipacik_{_wk[0]}{_wk[1]}_{_t}".replace(":", ""))
-            _kt19.append(model.Add(_kap + _av >= _z))   # zirve talebi karşıla (ya da açık yaz)
+            _zac = _z + _ek19d.get(_t, 0)              # + takım dışı akşam ihtiyacı (GOLD)
+            _av = model.NewIntVar(0, _zac, f"tipacik_{_wk[0]}{_wk[1]}_{_t}".replace(":", ""))
+            _kt19.append(model.Add(_kap + _av >= _zac))   # zirve talebi karşıla (ya da açık yaz)
             tip_acik[(_wk, _t)] = _av
             _acik_tip.append((_t, _av))
             # ── SERT TAVAN: zirveyi TAVAN'dan fazla aşamaz ──────────────
@@ -4867,7 +4825,7 @@ if TIP_KAPASITE_SERT and takim_tip:
             _min_kat = min(_kat19_ust.values()) if _kat19_ust else 0
             _buf_pay = _tf_buffer + _pay19d.get(_t, 0)          # sabit BUFFER + oransal pay
             _tv = max(_buf_pay, _gf19d.get(_t, 0),
-                      max(0, _min_kat - _z))
+                      max(0, _min_kat - _zac)) + _ek19d.get(_t, 0)   # GOLD: + takım dışı akşam
             if TIP_FAZLA_SERT:
                 _kt19.append(model.Add(_kap_ust <= _z + _tv))   # en kalabalık gün
                 _kay19 = (("oransal" if _pay19d.get(_t, 0) > 0 else "buffer")
@@ -4913,6 +4871,12 @@ if TIP_KAPASITE_SERT and takim_tip:
 
 if _19d_ozet:
     print(f"tip kapasite kuralları: {len(tip_acik)} (hafta,tip), {len(_19d_ozet)} hafta")
+    if _tda_ek_rapor:
+        print(f"  TAKIM DIŞI AKŞAM (GOLD): 18/19/00 zirvesi akşam takım tiplerine eklendi "
+              f"(açık cezası + tavan; ham taban/min takım ham zirvede):")
+        for _w, (_zt, _ek) in sorted(_tda_ek_rapor.items()):
+            print(f"    {_w[0]}-W{_w[1]}: takım dışı zirve {_zt} → "
+                  + ", ".join(f"{t} +{e}" for t, e in sorted(_ek.items())))
     if tip_kapasite_taban:
         print(f"  HAM KAPASİTE TABANI [SERT]: floor(zirve × "
               f"{TIP_MIN_KAPASITE_ORANI:.0%}); {len(tip_kapasite_taban)} kısıt")
@@ -5063,55 +5027,65 @@ else:
           f"({'TIP_KAPASITE_SERT=False' if not TIP_KAPASITE_SERT else 'takim_tip boş'})")
 
 
-# %% [HÜCRE 19H] — İNGİLİZCECİ TAKIM AKŞAM KURALI + AYLIK TAKIM TAVANI (sert) ─
-# Ayarlar H0 INGILIZCE['hafta_ici']: takim_aksam_min, takim_aksam_tavan.
-# NEDEN: H14F'nin günlük akşam tabanı x üzerinde; gerçek koşuda (Kasım W47) hiç
+# %% [HÜCRE 19H] — İNGİLİZCECİ TAKIM SABAH + AKŞAM KURALI + AYLIK TAKIM TAVANI (sert) ─
+# Ayarlar H0 INGILIZCE['hafta_ici']: takim_aksam_min, takim_sabah_min, takim_aksam_tavan,
+# gece_haftasi_dusen.
+# NEDEN (kitle): H14F'nin günlük akşam tabanı x üzerinde; gerçek koşuda (Kasım W47) hiç
 # İngilizceci 15:00'e çıkmadı — İngilizcecili takımı 15:00'e almak için başka bir
-# takımı 15:00'den ÇIKARMAK gerekiyor, çözücü bu çift hamleyi süre içinde bulamadı
-# (3000 puan eksik cezası vs 16-35 puan takım akşam cezası). Ders (H19D'deki gibi):
-# karar y'de → kural da y'de.
+# takımı 15:00'den ÇIKARMAK gerekiyor, çözücü bu çift hamleyi süre içinde bulamadı.
+# Ders (H19D'deki gibi): karar y'de → kural da y'de.
 #   (1) SERT: her hafta içi hafta, akşam_grubu'na giden takımlardaki AKŞAMA UYGUN
 #       İngilizceci sayısı ≥ takim_aksam_min.
 #       akşama uygun = o hafta o tipte FİİLEN çalışabilen (izin/off_t2/kıdem/sabahçı düşülür).
+#   (1s) GOLD, SERT (kullanıcı 2026-11-25): her hafta sabah_grubu ∪ sabah_saat'e giden
+#       takımlardaki İngilizceci sayısı ≥ takim_sabah_min. (1) ile birlikte → bir
+#       İngilizcecili takım sabah, BAŞKA biri akşam ("takımları ayırsın").
+#       GECE HAFTASI (bu modelin gece_rotasyon haftası): bir İngilizceci geceye gider →
+#       gece_haftasi_dusen ("sabah") kuralı o hafta KURULMAZ.
+#       Haftalık ön kontrol: (1)+(1s) o hafta birlikte tutmuyorsa (ör. tek İngilizcecili
+#       takım müsait) (1s) o hafta kurulmaz, raporlanır.
 #   (2) SERT: İngilizcecili takım ayda ≤ takim_aksam_tavan hafta akşam_grubu'na gider
 #       (yalnız takımın o hafta akşama uygun İngilizcecisi varsa sayılır).
-#       15:00, H16D/H20D'ye (≥17:00) girmiyor → yük aynı takıma yığılmasın.
+#       Bu takımlar H19I'nın genel tavanından MUAF (GOLD; 2 takım × 5 hafta → biri 3 hafta).
 # GÜVENLİK: yalnız H19D tavanına SIĞAN takımlar sayılır (iki sert kural çakışmasın).
-# Sığan takım hiç yoksa (1) o hafta kurulmaz. (1)+(2) birlikte küçük bir tanık
-# modelle önceden denenir; tutmazsa (2) kurulmaz. Her ikisi de raporlanır.
+# Sığan takım hiç yoksa kural o hafta kurulmaz. (1)+(1s)+(2) birlikte küçük bir tanık
+# modelle önceden denenir; tutmazsa (2) kurulmaz. Hepsi raporlanır.
 # Tatil haftası ve sınır haftası (KILIT_HAFTA) muaf — orada takım seçimi yok.
-eng19h_n = {}                  # (takım, hafta, tip) → akşama uygun İngilizceci sayısı
-eng19h_hafta = {}              # hafta → (akşam saatleri, hedef)  — kural KURULAN haftalar
+eng19h_n = {}                  # (takım, hafta, tip) → akşama uygun İngilizceci (akşam tipleri)
+eng19h_sn = {}                 # (takım, hafta, tip) → İngilizceci sayısı (sabah tipleri)
+eng19h_hafta = {}              # hafta → (akşam saatleri, hedef)  — akşam kuralı KURULAN haftalar
+eng19h_sabah_hafta = {}        # hafta → (sabah saatleri, hedef)  — sabah kuralı KURULAN haftalar
 eng19h_tavan = {}              # takım → tavan                     — tavan KURULAN takımlar
-_eng19h_atla = []              # (hafta, sebep)
+_eng19h_atla = []              # (hafta, kural, sebep)
 _eng19h_tavan_atla = None      # tavan kurulmadıysa sebep
+_tav19h_oto = None             # takim_aksam_tavan='oto' ise türetilen başlangıç tavanı
 _kt_19h = []
 _hi19h = INGILIZCE.get("hafta_ici", {})
 _min19h = _hi19h.get("takim_aksam_min", 0)
+_smin19h = _hi19h.get("takim_sabah_min", 0)
 _tav19h = _hi19h.get("takim_aksam_tavan")
-if eng_agents and takim_tip and _min19h > 0:
+_dus19h = _hi19h.get("gece_haftasi_dusen")
+# bu modelin gece haftaları (rotasyon listesi BOŞSA istisna yok — her gün bu modelin olurdu)
+_gece_hf19h = ({_w for _w, _gl in haftalar.items()
+                if any(ENG_GECE_GUN.get(d) == QUEUE for d in _gl
+                       if dt.date.fromisoformat(d).weekday() < 5)}
+               if INGILIZCE.get("gece_rotasyon") else set())
+if eng_agents and takim_tip and (_min19h > 0 or _smin19h > 0):
     # H19D tavanı: (hafta, tip) → kapasite üst sınırı (zirve + TAVAN)
     _cap19h = {(_w, _t): _z + _tv for (_w, _t, _z, _tv, _k) in _tavan19d} \
         if TIP_FAZLA_SERT else {}
     _ust19h = globals().get("_etkin_ust", takim_etkin_tip_max)
-    for _wk in sorted(haftalar):
-        if _wk in tatil_haftalari or _wk == KILIT_HAFTA:
-            continue
-        _hi = [ds for ds in haftalar[_wk] if dt.date.fromisoformat(ds).weekday() < 5]
-        if not _hi:
-            continue
-        _ak = sorted({t for ds in _hi for t in _eng_aksam_saatleri(ds)}
-                     & set(_hi19h.get("aksam_grubu", [])))
-        if not _ak:
-            _eng19h_atla.append((_wk, "o hafta akşam_grubu'nda açık vardiya yok"))
-            continue
-        _sig = []                              # (takım, tip, n) — sığan + İngilizcecili
+    _sb19h = set(_hi19h.get("sabah_grubu", [])) | {_hi19h.get("sabah_saat")}
+
+    def _aday19h(_wk, _tipler, _sabahci_haric):
+        """O hafta bu tiplerde H19D tavanına sığan İngilizcecili takımlar → {(T, t): n}."""
+        _o = {}
         for T, uyeler in takimlar.items():
-            for _t in _ak:
+            for _t in _tipler:
                 if (T, _wk, _t) not in takim_tip:
                     continue
                 _n = sum(1 for a in uyeler
-                         if a in eng_agents and a not in sabah_agents
+                         if a in eng_agents and not (_sabahci_haric and a in sabah_agents)
                          and (a, _wk, _t) in agent_tip and (a, _t) not in tip_yasak)
                 if _n <= 0:
                     continue
@@ -5119,57 +5093,144 @@ if eng_agents and takim_tip and _min19h > 0:
                 _boy = _ust19h.get((T, _wk, _t), takim_etkin_tip.get((T, _wk, _t), 0))
                 if _c is not None and _boy > _c:
                     continue                   # H19D tavanını aşıyor → sayma
-                eng19h_n[(T, _wk, _t)] = _n
-                _sig.append((T, _t, _n))
-        _olasi = sum(max(_n for (T2, _t, _n) in _sig if T2 == T)
-                     for T in {T for T, _t, _n in _sig})
-        if _olasi < _min19h:
-            _eng19h_atla.append((_wk, f"sığan İngilizcecili takımlarda en çok {_olasi} "
-                                      f"akşama uygun İngilizceci (< {_min19h})"))
-            continue
-        _kt_19h.append(model.Add(
-            sum(_n * takim_tip[(T, _wk, _t)] for T, _t, _n in _sig) >= _min19h))
-        eng19h_hafta[_wk] = (_ak, _min19h)
+                _o[(T, _t)] = _n
+        return _o
 
-    # (2) aylık takım tavanı — önce (1)+(2) tanık modeli
+    def _olasi19h(_d):
+        """Takım başına en büyük n toplamı (tek tip seçilse ulaşılabilecek en çok)."""
+        return sum(max(_n for (T2, _t), _n in _d.items() if T2 == T)
+                   for T in {T for T, _t in _d})
+
+    for _wk in sorted(haftalar):
+        if _wk in tatil_haftalari or _wk == KILIT_HAFTA:
+            continue
+        _hi = [ds for ds in haftalar[_wk] if dt.date.fromisoformat(ds).weekday() < 5]
+        if not _hi:
+            continue
+        _dus = _dus19h if _wk in _gece_hf19h else None
+        _acik = {saat[(ds, v)][0] for ds in _hi for v in gun_vardiyalari[ds] if (ds, v) in talep}
+        # (1) akşam
+        _ak, _sa = [], []
+        if _min19h > 0 and _dus != "aksam":
+            _ak = sorted({t for ds in _hi for t in _eng_aksam_saatleri(ds)}
+                         & set(_hi19h.get("aksam_grubu", [])))
+            _sa = _aday19h(_wk, _ak, True) if _ak else {}
+            if not _ak:
+                _eng19h_atla.append((_wk, "akşam", "o hafta akşam_grubu'nda açık vardiya yok"))
+            elif _olasi19h(_sa) < _min19h:
+                _eng19h_atla.append((_wk, "akşam", f"sığan İngilizcecili takımlarda en çok "
+                                                  f"{_olasi19h(_sa)} akşama uygun İngilizceci (< {_min19h})"))
+                _sa = {}
+        elif _dus == "aksam":
+            _eng19h_atla.append((_wk, "akşam", "bu modelin GECE haftası (gece_haftasi_dusen)"))
+        # (1s) sabah
+        _ss, _ssa = [], {}
+        if _smin19h > 0 and _dus != "sabah":
+            _ss = sorted(_acik & _sb19h)
+            _ssa = _aday19h(_wk, _ss, False) if _ss else {}
+            if not _ss:
+                _eng19h_atla.append((_wk, "sabah", "o hafta sabah_grubu'nda açık vardiya yok"))
+            elif _olasi19h(_ssa) < _smin19h:
+                _eng19h_atla.append((_wk, "sabah", f"sığan İngilizcecili takımlarda en çok "
+                                                  f"{_olasi19h(_ssa)} İngilizceci (< {_smin19h})"))
+                _ssa = {}
+        elif _smin19h > 0 and _dus == "sabah":
+            _eng19h_atla.append((_wk, "sabah", "bu modelin GECE haftası (gece_haftasi_dusen)"))
+        # haftalık ön kontrol: akşam + sabah birlikte tutuyor mu (takım haftada tek tip)
+        if _sa and _ssa:
+            _tm = cp_model.CpModel()
+            _za = {k: _tm.NewBoolVar(f"a{i}") for i, k in enumerate(_sa)}
+            _zs = {k: _tm.NewBoolVar(f"s{i}") for i, k in enumerate(_ssa)}
+            _tm.Add(sum(_n * _za[k] for k, _n in _sa.items()) >= _min19h)
+            _tm.Add(sum(_n * _zs[k] for k, _n in _ssa.items()) >= _smin19h)
+            for T in {k[0] for k in _sa} | {k[0] for k in _ssa}:
+                _tm.Add(sum(_za[k] for k in _sa if k[0] == T)
+                        + sum(_zs[k] for k in _ssa if k[0] == T) <= 1)
+            _ts = cp_model.CpSolver()
+            _ts.parameters.max_time_in_seconds = 5
+            if _ts.Solve(_tm) not in (cp_model.OPTIMAL, cp_model.FEASIBLE):
+                _eng19h_atla.append((_wk, "sabah", "akşam kuralıyla birlikte tutmuyor "
+                                                  "(ayrı İngilizcecili takım yok) → akşam öncelikli"))
+                _ssa = {}
+        if _sa:
+            for (T, _t), _n in _sa.items():
+                eng19h_n[(T, _wk, _t)] = _n
+            _kt_19h.append(model.Add(
+                sum(_n * takim_tip[(T, _wk, _t)] for (T, _t), _n in _sa.items()) >= _min19h))
+            eng19h_hafta[_wk] = (_ak, _min19h)
+        if _ssa:
+            for (T, _t), _n in _ssa.items():
+                eng19h_sn[(T, _wk, _t)] = _n
+            _kt_19h.append(model.Add(
+                sum(_n * takim_tip[(T, _wk, _t)] for (T, _t), _n in _ssa.items()) >= _smin19h))
+            eng19h_sabah_hafta[_wk] = (_ss, _smin19h)
+
+    # (2) aylık takım tavanı — önce (1)+(1s)+(2) tanık modeli
+    #     "oto": tavan = ceil(kurulan akşam haftası ÷ İngilizcecili takım) → tutmazsa +1
     if _tav19h is not None and eng19h_hafta:
         _tk19h = sorted({T for (T, _w, _t) in eng19h_n})
-        _tm = cp_model.CpModel()
-        _tz = {k: _tm.NewBoolVar(f"tz{i}") for i, k in enumerate(eng19h_n)}
-        for _wk, (_ak, _mn) in eng19h_hafta.items():
-            _tm.Add(sum(eng19h_n[k] * _tz[k] for k in eng19h_n if k[1] == _wk) >= _mn)
-            for T in _tk19h:                   # takım haftada tek tip
-                _tm.Add(sum(_tz[k] for k in eng19h_n if k[0] == T and k[1] == _wk) <= 1)
-        for T in _tk19h:
-            _tm.Add(sum(_tz[k] for k in eng19h_n if k[0] == T) <= _tav19h)
-        _ts = cp_model.CpSolver()
-        _ts.parameters.max_time_in_seconds = 10
-        _tst = _ts.Solve(_tm)
-        if _tst in (cp_model.OPTIMAL, cp_model.FEASIBLE):
+        if _tav19h == "oto":
+            _tav19h_oto = math.ceil(len(eng19h_hafta) * _min19h / max(1, len(_tk19h)))
+            _adaylar19h = list(range(_tav19h_oto, len(eng19h_hafta) + 1))
+        else:
+            _adaylar19h = [_tav19h]
+
+        def _tanik19h(_tv):
+            _tm = cp_model.CpModel()
+            _tz = {k: _tm.NewBoolVar(f"tz{i}") for i, k in enumerate(eng19h_n)}
+            _tzs = {k: _tm.NewBoolVar(f"ts{i}") for i, k in enumerate(eng19h_sn)}
+            for _wk, (_ak, _mn) in eng19h_hafta.items():
+                _tm.Add(sum(eng19h_n[k] * _tz[k] for k in eng19h_n if k[1] == _wk) >= _mn)
+            for _wk, (_ss, _mn) in eng19h_sabah_hafta.items():
+                _tm.Add(sum(eng19h_sn[k] * _tzs[k] for k in eng19h_sn if k[1] == _wk) >= _mn)
+            for T in {k[0] for k in eng19h_n} | {k[0] for k in eng19h_sn}:   # takım haftada tek tip
+                for _wk in {k[1] for k in eng19h_n if k[0] == T} | {k[1] for k in eng19h_sn if k[0] == T}:
+                    _tm.Add(sum(_tz[k] for k in eng19h_n if k[0] == T and k[1] == _wk)
+                            + sum(_tzs[k] for k in eng19h_sn if k[0] == T and k[1] == _wk) <= 1)
+            for T in _tk19h:
+                _tm.Add(sum(_tz[k] for k in eng19h_n if k[0] == T) <= _tv)
+            _ts = cp_model.CpSolver()
+            _ts.parameters.max_time_in_seconds = 10
+            return _ts.Solve(_tm) in (cp_model.OPTIMAL, cp_model.FEASIBLE)
+
+        _tav19h_kullan = next((_tv for _tv in _adaylar19h if _tanik19h(_tv)), None)
+        if _tav19h_kullan is not None:
+            _tav19h = _tav19h_kullan
             for T in _tk19h:
                 _ys = [takim_tip[(T, _w, _t)] for (T2, _w, _t) in eng19h_n if T2 == T]
                 if len(_ys) > _tav19h:         # tavandan az fırsatı varsa kısıt gereksiz
                     _kt_19h.append(model.Add(sum(_ys) <= _tav19h))
                     eng19h_tavan[T] = _tav19h
         else:
-            _eng19h_tavan_atla = (f"haftalık kural + tavan {_tav19h} birlikte tutmuyor "
-                                  f"(İngilizcecili takım sayısı yetmiyor) → tavan KURULMADI; "
-                                  f"takim_aksam_tavan'ı artır")
+            _eng19h_tavan_atla = (f"haftalık kurallar + tavan {_adaylar19h} birlikte tutmuyor "
+                                  f"(İngilizcecili takım sayısı yetmiyor) → tavan KURULMADI")
 _tes_ekle("H19H_ingilizceci_takim_aksam", *_kt_19h)
 
-if eng_agents and _min19h > 0:
+if eng_agents and (_min19h > 0 or _smin19h > 0):
     print("=" * 100)
-    print(f"H19H — İNGİLİZCECİ TAKIM AKŞAM KURALI [SERT]  |  her hafta akşam takımlarında "
-          f"≥{_min19h} akşama uygun İngilizceci  |  takım ayda ≤{_tav19h} hafta akşam")
+    print(f"H19H — İNGİLİZCECİ TAKIM KURALI [SERT]  |  her hafta akşam takımlarında "
+          f"≥{_min19h}, sabah takımlarında ≥{_smin19h} İngilizceci  |  takım ayda ≤{_tav19h} "
+          f"hafta akşam  |  gece haftası düşen: {_dus19h} "
+          f"{[f'W{w[1]}' for w in sorted(_gece_hf19h)]}")
     print("=" * 100)
     for _wk in sorted(haftalar):
         _sat = [(takim_lider(T), _t, _n) for (T, _w, _t), _n in sorted(eng19h_n.items())
                 if _w == _wk]
+        _sats = [(takim_lider(T), _t, _n) for (T, _w, _t), _n in sorted(eng19h_sn.items())
+                 if _w == _wk]
         if _wk in eng19h_hafta:
-            print(f"  {_wk[0]}-W{_wk[1]}: kuruldu  |  aday takım: "
+            print(f"  {_wk[0]}-W{_wk[1]} akşam: kuruldu  |  aday: "
                   + ", ".join(f"{_a} ({_t}, {_n} İng.)" for _a, _t, _n in _sat))
-    for _wk, _neden in _eng19h_atla:
-        print(f"  ⚠ {_wk[0]}-W{_wk[1]}: KURULMADI — {_neden}")
+        if _wk in eng19h_sabah_hafta:
+            print(f"  {_wk[0]}-W{_wk[1]} sabah: kuruldu  |  aday: "
+                  + ", ".join(f"{_a} ({_t}, {_n} İng.)" for _a, _t, _n in _sats))
+    for _wk, _kural, _neden in _eng19h_atla:
+        print(f"  ⚠ {_wk[0]}-W{_wk[1]} {_kural}: KURULMADI — {_neden}")
+    if _tav19h_oto is not None:
+        print(f"  aylık tavan OTO: ⌈{len(eng19h_hafta)} akşam haftası ÷ "
+              f"{len({T for (T, _w, _t) in eng19h_n})} İngilizcecili takım⌉ = {_tav19h_oto}"
+              + (f" → tanık tutmadı, {_tav19h}'e çıkarıldı" if isinstance(_tav19h, int)
+                 and _tav19h != _tav19h_oto else ""))
     if eng19h_tavan:
         print(f"  aylık tavan: {len(eng19h_tavan)} takımda kuruldu (≤{_tav19h} hafta)")
     elif _eng19h_tavan_atla:
@@ -5186,8 +5247,13 @@ if eng_agents and _min19h > 0:
 # H19H (İngilizceci haftalık kural + İngilizceci takım tavanı) ile birlikte küçük
 # bir tanık modelde denenir. Tutmazsa tavan 1 artırılır (en çok hafta sayısına
 # kadar) ve raporda "tavan N'e çıkarıldı" yazar → model bu yüzden çözümsüz kalmaz.
+# GOLD MUAFİYET (kullanıcı 2026-11-25): H19H'nin İngilizcecili takımları bu tavana
+# girmez; onların tavanı H19H takim_aksam_tavan ("oto": hafta ÷ İngilizcecili takım).
+# Ör. 2 İngilizcecili takım her hafta biri sabah biri akşam → 5 haftada biri 3 hafta
+# akşam olmak ZORUNDA. Muaf tutulmasa tanık tavanı TÜM takımlar için 3'e çıkarırdı.
 takim_aksam_tavan = {}                             # takım → uygulanan tavan
 _sinir19i = {}                                     # takım → 1: sınır haftasında akşama kilitli geliyor
+_eng_muaf19i = {k[0] for k in eng19h_n} | {k[0] for k in eng19h_sn}   # GOLD: İngilizcecili takımlar
 _tat_etkin = None                                  # tanığın kabul ettiği tavan
 _tat_not = ""
 _kt_19i = []
@@ -5235,8 +5301,21 @@ if TAKIM_AKSAM_TAVAN is not None and takim_tip:
         for T in _tk19i:
             for wk in {k[1] for k in _ak19i if k[0] == T}:
                 _m.Add(sum(_z[k] for k in _ak19i if k[0] == T and k[1] == wk) <= 1)
-            _m.Add(sum(_z[k] for k in _ak19i if k[0] == T)
+            if T not in _eng_muaf19i:                  # GOLD: İngilizcecili takım muaf
+                _m.Add(sum(_z[k] for k in _ak19i if k[0] == T)
                        <= max(0, tavan - _sinir19i.get(T, 0)))
+        for _wk, (_ssh, _mn) in eng19h_sabah_hafta.items():   # GOLD H19H sabah (yaklaşık:
+            _Ts = {}                                   #   akşamda olmayan takım sabaha gidebilir)
+            for (T, _w, _t), _n in eng19h_sn.items():
+                if _w == _wk:
+                    _Ts[T] = max(_Ts.get(T, 0), _n)
+            _ifd = sum(_n * (1 - sum(_z[k] for k in _ak19i if k[0] == T and k[1] == _wk))
+                       for T, _n in _Ts.items())
+            if isinstance(_ifd, int):                  # hiçbir aday takımın akşam seçeneği yok
+                if _ifd < _mn:
+                    return False
+            else:
+                _m.Add(_ifd >= _mn)
         for _wk, (_akh, _mn) in eng19h_hafta.items():  # H19H haftalık İngilizceci
             _m.Add(sum(_n * _z[k] for k, _n in eng19h_n.items()
                        if k[1] == _wk and k in _z) >= _mn)
@@ -5258,6 +5337,8 @@ if TAKIM_AKSAM_TAVAN is not None and takim_tip:
         if _tat_etkin > TAKIM_AKSAM_TAVAN:
             _tat_not = (f"⚠ {TAKIM_AKSAM_TAVAN} ile tutmadı → tavan {_tat_etkin}'e çıkarıldı")
         for T in _tk19i:
+            if T in _eng_muaf19i:                      # GOLD: tavanı H19H'de
+                continue
             _tvT = max(0, _tat_etkin - _sinir19i.get(T, 0))   # sınır haftası akşamsa 1 eksik
             _ys = [takim_tip[k] for k in _ak19i if k[0] == T]
             if len({k[1] for k in _ak19i if k[0] == T}) > _tvT:
@@ -5269,7 +5350,10 @@ if TAKIM_AKSAM_TAVAN is None:
 else:
     print(f"takım akşam tavanı [H19I, SERT]: her takım ayda ≤{_tat_etkin} hafta akşam "
           f"(≥{GEC_BASLANGIC}, gece hariç)  |  {len(takim_aksam_tavan)} takımda kuruldu "
-          f"(akşam fırsatı tavandan fazla olanlar)" + (f"\n  {_tat_not}" if _tat_not else ""))
+          f"(akşam fırsatı tavandan fazla olanlar)" + (f"\n  {_tat_not}" if _tat_not else "")
+          + (f"\n  İngilizcecili {len(_eng_muaf19i)} takım MUAF (tavanı H19H "
+             f"takim_aksam_tavan): {[takim_lider(T) for T in sorted(_eng_muaf19i)]}"
+             if _eng_muaf19i else ""))
 
 
 _sinir19i_rapor = [T for T in sorted(_sinir19i) if T not in globals().get("_eng_muaf19i", set())]
@@ -5288,18 +5372,18 @@ if _sinir19i_rapor:
 # KAYNAK df_onceki (kişi × gün × vardiya). df_gecmis KULLANILMAZ: o takım bazlı
 # (teamleader × shifts_adj × gün) — kişinin kendi son vardiyasını veremez.
 #
-# ÜÇ KADEME (agent'ın 31'i > takımın 31'i > agent'ın geçen haftası > serbest):
+# ÜÇ KADEME (agent'ın kendi geçmişi > takımın geçmişi > serbest):
 #   1) SERT KİLİT   — agent sınır haftasının önceki aya düşen HAFTA İÇİ gününde
 #      (TASIMA_GUNLER) çalışmışsa: o tip dışındaki tipler kapatılır.
 #      "En son çalışılan gün" alınır; taşıma birden çok günse (ay Cuma başlarsa
 #      Pzt-Per) en yenisi geçerli. Eski `onceki_tip` çok tip görünce None dönüp
 #      pes ediyordu, bu kural her zaman tek cevap verir.
-#   2) YUMUŞAK ÇEKİM (W_SINIR_MOD) — 31'inde izinli/off ise: takımının sınır
-#      haftasındaki EN SIK tipi (kademe 1'de kilitlenen üyelerin modu).
-#   3) YUMUŞAK ÇEKİM — takım tipi kişiye uymuyorsa (hamile/kıdem/sabahçı yasağı,
-#      o tipte değişkeni yok, H20I gece engeli) ya da takımın kilitli üyesi yoksa:
-#      PENCERE_GUNLER'deki (bir önceki ISO hafta) kendi son çalıştığı gün.
-#      O da yoksa / uymuyorsa → agent serbest.
+#   2) YUMUŞAK ÇEKİM (W_SINIR_MOD) — 31'inde izinli/off ise: PENCERE_GUNLER'deki
+#      (bir önceki ISO hafta) son çalıştığı gün. Farklı hafta olduğu için sert
+#      değil — "geçen hafta böyleydi" bir devamlılık kanıtı, kural değil.
+#   3) YUMUŞAK ÇEKİM — o da yoksa: takımının sınır haftasındaki EN SIK tipi
+#      (kademe 1'de kilitlenen üyelerin modu). Takımın hiç kilitli üyesi yoksa
+#      devam ettirilecek bir şey de yok → agent serbest.
 #
 # NEDEN 2 ve 3 SERT DEĞİL: hepsi sert olsaydı sınır haftasının tip dağılımı
 # tamamen veriden gelirdi. Eylül talebi Ağustos dağılımıyla uyuşmazsa gece
@@ -5369,8 +5453,6 @@ else:
             _kilit_atlanan.append((a, _t, "tip artık YASAK (hamile/kıdem/sabahçı)"))
         elif (a, _kw, _t) not in agent_tip:
             _kilit_atlanan.append((a, _t, "o tipte gösterge yok (hafta boyu izinli)"))
-        elif _t in GECE_BASLANGIC and (a, _kw) in h20i_gece_engel:
-            _kilit_atlanan.append((a, _t, "H20I: Pzt–Cum izin/off_t → gece kişisi olamaz"))
         else:
             _kilit_sert[a] = _t
 
@@ -5382,22 +5464,17 @@ else:
             _takim_mod[_T] = _c.most_common(1)[0][0]
 
     # ── kademe 2 + 3: YUMUŞAK çekim ──────────────────────────────────
-    def _uyar(a, _t):
-        """tip bu agent'a o hafta atanabilir mi (yasak / değişken / gece engeli)."""
-        return (_t is not None and (a, _t) not in tip_yasak and (a, _kw, _t) in agent_tip
-                and not (_t in GECE_BASLANGIC and (a, _kw) in h20i_gece_engel))
-
     for a in AGENTS:
         if a in _kilit_sert:
             continue
-        _T = next((_T2 for _T2, _uy in takimlar.items() if a in _uy), None)
-        _t = _takim_mod.get(_T)                             # (2) takımının modu
-        _kaynak = "takım modu"
-        if not _uyar(a, _t):                                # (3) kendi geçen haftası
-            _ham, _d = _son_tip(a, _pen_hi)
-            _t = _tip_esle(_ham) if _ham else None
-            _kaynak = f"kendi son günü ({_d})"
-        if not _uyar(a, _t):
+        _ham, _d = _son_tip(a, _pen_hi)                     # (2) kendi geçen haftası
+        _t = _tip_esle(_ham) if _ham else None
+        _kaynak = f"kendi son günü ({_d})" if _t else None
+        if _t is None:                                      # (3) takımının modu
+            _T = next((_T2 for _T2, _uy in takimlar.items() if a in _uy), None)
+            _t = _takim_mod.get(_T)
+            _kaynak = "takım modu" if _t else None
+        if _t is None or (a, _t) in tip_yasak or (a, _kw, _t) not in agent_tip:
             continue                                        # çekilecek yer yok → serbest
         _kilit_yumusak[a] = (_t, _kaynak)
 
@@ -5532,7 +5609,8 @@ print("H19F — GECE KAPASİTE RÖNTGENİ (salt okunur; çözüm çalıştırıl
 print("=" * 78)
 
 # ── [1] HAVUZ: kim geceye yazılamaz, neden ───────────────────────────
-_gece_yazilabilir = [a for a in AGENTS if a not in gece_yasak_agents]
+_gece_yazilabilir = [a for a in AGENTS
+                     if a not in junior_agents and a not in sabah_agents]
 print(f"\n[1] GECEYE YAZILABİLİR HAVUZ")
 print(f"    toplam agent                       : {len(AGENTS):>5}")
 print(f"    − kıdemsiz/bilinmeyen (H14B)       : {len(junior_agents):>5}"
@@ -5541,8 +5619,6 @@ print(f"    − kıdemsiz/bilinmeyen (H14B)       : {len(junior_agents):>5}"
          if _bilinmeyen_l else ""))
 print(f"    − sabahçı (H13, bitiş ≤20:00)      : "
       f"{len(sabah_agents - junior_agents):>5}")
-print(f"    − akşam/gece flag'i (H13/H14B)     : "
-      f"{len((aksam_yasak_agents | gece_flag_agents) - junior_agents - sabah_agents):>5}")
 print(f"    = geceye yazılabilir               : {len(_gece_yazilabilir):>5}")
 if _bilinmeyen_l and BILINMEYEN_KIDEMSIZ:
     print(f"    → BILINMEYEN_KIDEMSIZ=False yapılsa havuz "
@@ -5988,7 +6064,7 @@ if FAIR_AKSAM_HAFTA is None:
         _gunluk = [sum(talep[(ds, v)] for v in gun_vardiyalari[ds]
                        if (ds, v) in aksam_gv_set) for ds in _gunler]
         _ak_hafta += max(_gunluk) if _gunluk else 0
-    _ak_uygun = len(AGENTS) - len(sabah_agents | aksam_yasak_agents)   # sabahçı / akşam çalışamaz geç vardiyaya giremez
+    _ak_uygun = len(AGENTS) - len(sabah_agents)        # sabahçı geç vardiyaya giremez
     FAIR_AKSAM_HAFTA = max(1, -(-_ak_hafta // _ak_uygun)) if _ak_uygun else 1   # ceil, en az 1
     print(f"FAIR_AKSAM_HAFTA otomatik: {_ak_hafta} agent-hafta ihtiyacı ÷ {_ak_uygun} "
           f"uygun agent = {_ak_hafta / max(1, _ak_uygun):.2f} → FAIR_AKSAM_HAFTA = "
@@ -6287,18 +6363,11 @@ else:
 # "Gece kişisi" = Pzt–Cum'dan herhangi birinde gece çalışan. Yalnız Cmt ya da Pazar
 #   gecesi çalışan bu tanıma GİRMEZ (hafta sonu mevcut kurallarla kapanır).
 # Gösterge H20'nin agent_tip'inden BAĞIMSIZ → resmi tatil haftasında da kurulur.
-# MESAİYE KALAMAZ (kitle 2026-12-08, kullanıcı): mesai yapamaz → Pzt–Per gece, CUMA OFF,
-#   Cmt GECE (zorunlu — "Cmt ihtiyaç olduğundan"), Pazar OFF. Pzt–Per / Cmt'de izin/off_t → gececi olamaz.
-# CMT ÖNCELİĞİ (GECE_HAFTA_CMT_ONCELIK, 2026-12-08): Cmt gecesini önce o haftanın gececileri alır;
-#   gececi olmayan (İngilizceci hariç) ancak TÜM gececiler Cmt gece çalışıyorsa girebilir.
-#   Kurgu: hafta başına `acik` göstergesi; her gececi için acik + g − cmt_gece ≤ 1;
-#   gececi olmayanın Cmt gece x'i ≤ acik + g.
-# KAPSAM DIŞI: hamile/süt (h.sonu çalışamaz, geceye giremez), İngilizceci (2026-12-07:
+# KAPSAM DIŞI: mesaiye kalamaz (mevcut yapı: gece haftasında hafta içi off alabilir),
+#   hamile/süt (h.sonu çalışamaz, geceye giremez), İngilizceci (GOLD 2026-12-07:
 #   kendi gece rotasyonu H14F hafta içi + hafta sonu gecesini birlikte tutuyor).
-# KİTLE: gösterge adı gece_kisi_hafta — H14C'nin gece_hafta sözlüğüyle (lokasyon
+# GOLD: gösterge adı gece_kisi_hafta — H14C'nin gece_hafta sözlüğüyle (lokasyon
 #   nöbeti, H19 okur) ÇAKIŞMASIN.
-# GECE TAKIM TİPİYKEN (GECE_ROTASYON boş): Pzt–Cum izin/off_t olan üye H19 kapısıyla
-#   (h20i_gece_engel) gece takımından ayrılır → bu hücre INFEASIBLE yapmaz.
 # AY SINIRI: yarım kalan haftada yalnız ayın günleri sayılır.
 # NASIL: izin/off_t2 gününde x hiç açılmıyor → "o gün gece ≥ gösterge" kısıtı
 #   göstergeyi kendiliğinden 0'a çeker; off_t (yumuşak, x açık) için açıkça gösterge = 0.
@@ -6306,11 +6375,9 @@ else:
 #   (gece kişisiyse ikisi birden olmaz; HS_TEK_GUN kapalı modelde de geçerli).
 gece_kisi_hafta = {}                             # (agent, hafta) → BoolVar
 _kt_h20i = []                                    # TESHIS_MODU
-_h20i_kapsam = [a for a in AGENTS if a not in hafta_sonu_yasak and a not in eng_agents]
+_h20i_kapsam = [a for a in AGENTS if a not in mesai_yok and a not in hafta_sonu_yasak
+                and a not in eng_agents]
 _h20i_offt = 0                                   # off_t yüzünden geceye kapanan (agent, hafta)
-_h20i_cmt = {}                                   # hafta → [(g, Cmt gece x'leri)] gececi adayları
-_kt_h20i_cmt = []                                # TESHIS: Cmt önceliği
-_h20i_cmt_n = 0                                  # Cmt önceliği kurulan hafta
 _h20i_kovasiz = []                               # Pzt–Cum'da gece kovası olmayan gün içeren hafta
 
 
@@ -6342,22 +6409,13 @@ if GECE_HAFTA_KESINTISIZ:
             _gx = {ds: _gece_gun_x(a, ds) for ds in _pc}
             if not any(_gx.values()):
                 continue                         # bu hafta Pzt–Cum geceye hiç giremez
-            _mk = a in mesai_yok
             g = model.NewBoolVar(f"gecehafta_{a}_{wk[0]}{wk[1]}")
             gece_kisi_hafta[(a, wk)] = g
             for ds in _pc:
                 for xv in _gx[ds]:
                     _kt_h20i.append(model.Add(g >= xv))           # Pzt–Cum gece → gece kişisi
-            for ds in _h20i_zorunlu_gunler(a, gunler):            # normal Pzt–Cum; mk Pzt–Per + Cmt
-                _kt_h20i.append(model.Add(sum(_gece_gun_x(a, ds)) >= g))   # gece kişisi → o gün gece
-            if _mk:                                               # mesaiye kalamaz: Cuma + Pazar OFF
-                for ds in [d for d in _pc if dt.date.fromisoformat(d).weekday() == 4] + _pz:
-                    for v in gun_vardiyalari.get(ds, []):
-                        if (a, ds, v) in x:
-                            _kt_h20i.append(model.Add(x[(a, ds, v)] + g <= 1))
+                _kt_h20i.append(model.Add(sum(_gx[ds]) >= g))     # gece kişisi → o gün de gece
             _ct_gece = [xv for ds in _ct for xv in _gece_gun_x(a, ds)]
-            if _ct:
-                _h20i_cmt.setdefault(wk, []).append((g, _ct_gece))
             for ds in _ct:
                 for v in gun_vardiyalari.get(ds, []):
                     if (a, ds, v) in x and saat[(ds, v)][0] not in GECE_BASLANGIC:
@@ -6368,29 +6426,10 @@ if GECE_HAFTA_KESINTISIZ:
                     if (a, ds, v) in x]
             if _ct_gece and _pzx:
                 _kt_h20i.append(model.Add(sum(_ct_gece) + sum(_pzx) <= 2 - g))  # Cmt gece → Pazar off
-            if GECE_HAFTA_OFF_T_ENGEL and any(dt.date.fromisoformat(ds) in _offt
-                                              for ds in _h20i_zorunlu_gunler(a, gunler)):
+            if GECE_HAFTA_OFF_T_ENGEL and any(dt.date.fromisoformat(ds) in _offt for ds in _pc):
                 _kt_h20i.append(model.Add(g == 0))                # off_t olan hafta → gece yok
                 _h20i_offt += 1
     _tes_ekle("H20I_gece_hafta_kesintisiz", *_kt_h20i)
-
-    # ── CMT ÖNCELİĞİ: Cmt gecesini önce o haftanın gececileri alır ──
-    if GECE_HAFTA_CMT_ONCELIK:
-        for wk, _lst in sorted(_h20i_cmt.items()):
-            _ct = [ds for ds in haftalar[wk] if dt.date.fromisoformat(ds).weekday() == 5]
-            _dis = [(a, xv) for a in AGENTS if a not in eng_agents
-                    for ds in _ct for xv in _gece_gun_x(a, ds)]
-            if not _dis:
-                continue
-            acik = model.NewBoolVar(f"cmtgeceacik_{wk[0]}{wk[1]}")   # 1 → tüm gececiler Cmt gecede
-            for g, _cg in _lst:
-                _kt_h20i_cmt.append(model.Add(acik + g - sum(_cg) <= 1))
-            for a, xv in _dis:
-                _ga = gece_kisi_hafta.get((a, wk))
-                _kt_h20i_cmt.append(model.Add(xv <= acik + _ga) if _ga is not None
-                                    else model.Add(xv <= acik))
-            _h20i_cmt_n += 1
-        _tes_ekle("H20I_cmt_gece_oncelik", *_kt_h20i_cmt)
 
     # ── ÖN KONTROL: her hafta, gece kişisi olabilecek agent sayısı ↔ gece talebi ──
     # Gece kişisi Pzt–Cum her gün gece çalıştığı için hafta içi gece atananı günden güne
@@ -6400,10 +6439,6 @@ if GECE_HAFTA_KESINTISIZ:
     print(f"gece haftası Pzt–Cum kesintisiz + Cmt gece ya da off [SERT]: {len(_h20i_kapsam)} "
           f"agent kapsamda, {len(gece_kisi_hafta)} (agent, hafta) göstergesi, {len(_kt_h20i)} kısıt | "
           f"off_t engeli: {_h20i_offt} (agent, hafta)" + ("" if GECE_HAFTA_OFF_T_ENGEL else " (KAPALI)"))
-    print(f"  mesaiye kalamaz kapsamda: {sum(1 for a in _h20i_kapsam if a in mesai_yok)} agent "
-          f"(Pzt–Per gece, Cuma off, Cmt gece, Pazar off)")
-    print(f"  Cmt önceliği [SERT]: " + (f"{_h20i_cmt_n} hafta — Cmt gecesine gececi olmayan ancak tüm "
-          f"gececiler Cmt gecedeyse girer" if GECE_HAFTA_CMT_ONCELIK else "KAPALI"))
     print(f"    {'hafta':<9} {'aday':>5} {'Pzt–Cum gece talep min..max':>28} {'Cmt gece':>9} {'Pzr gece':>9}")
     for wk, gunler in sorted(haftalar.items()):
         _hi = [ds for ds in gunler if dt.date.fromisoformat(ds).weekday() < 5]
@@ -6799,12 +6834,8 @@ if status not in (cp_model.OPTIMAL, cp_model.FEASIBLE):
             return "H13_sabah"
         if a in hafta_sonu_yasak and d.weekday() >= 5:
             return "H14_hamile_sut"
-        if a in aksam_yasak_agents and dakika(bas) > AKSAM_SINIR:  # H13 akşam çalışamaz
-            return "H13_aksam"
         if a in junior_agents and bas in GECE_TIPLERI:            # H14B kıdem/gece
             return "H14B_kidem_gece"
-        if a in gece_flag_agents and bas in GECE_TIPLERI:         # H14B gece flag'i
-            return "H14B_gece_flag"
         if a in mesai_yok and d in TATIL:
             return "H16_tatil"
         if d in ARIFE:                                            # H16B arife atama kuralı
@@ -7606,17 +7637,23 @@ print("=" * 78)
 # Burada her (gün,vardiya) için talep vs atanan ve sapma görülür.
 satir = []
 for (ds, v), kisi in talep.items():
-    atanan = 0
+    atanan = 0                                    # H10 ile aynı ölçü
+    _eng_ek = 0                                   # gece İngilizceci: ihtiyaca sayılmayan ek kişi
+    _eng_disi = (INGILIZCE.get("gece_coverage_disi") and eng_agents
+                 and saat[(ds, v)][0] in GECE_BASLANGIC)
     for a in AGENTS:
         if (a, ds, v) in x and solver.Value(x[(a, ds, v)]) == 1:
-            atanan += 1
+            if _eng_disi and a in eng_agents:
+                _eng_ek += 1
+            else:
+                atanan += 1
     bas, bit = saat[(ds, v)]
     _mip = mip_ihtiyac.get((ds, v), kisi)
     _eks = max(0, kisi - atanan)
     _eks_cek = max(0, _mip - atanan)
     satir.append({"tarih": ds, "vardiya": v, "saat": f"{bas}-{bit}",
                   "talep": kisi, "mip_ihtiyac": _mip, "surplus": kisi - _mip,
-                  "atanan": atanan, "fark": atanan - kisi,
+                  "atanan": atanan, "ingilizceci_ek": _eng_ek, "fark": atanan - kisi,
                   "eksik_surplus": _eks - _eks_cek, "eksik_cekirdek": _eks_cek})
 
 df_cov = pd.DataFrame(satir)                    # tüm kovaların talep/atanan/fark detayı
@@ -7629,6 +7666,8 @@ _hs25 = df_cov["tarih"].map(lambda d: dt.date.fromisoformat(d).weekday() >= 5)
 print(f"  EKSİK dağılımı: hafta sonu -{int(df_cov.loc[_hs25, 'eksik_cekirdek'].sum())}  |  "
       f"hafta içi surplus'tan -{int(df_cov.loc[~_hs25, 'eksik_surplus'].sum())}  |  "
       f"hafta içi MIP ihtiyacından (çekirdek) -{int(df_cov.loc[~_hs25, 'eksik_cekirdek'].sum())}")
+if df_cov["ingilizceci_ek"].sum():
+    print(f"  gece İngilizceci ek kişi (atanan'a dahil DEĞİL): {int(df_cov['ingilizceci_ek'].sum())} kişi-gece")
 print("en çok sapan 12 kova:")
 print(df_cov.reindex(df_cov["fark"].abs().sort_values(ascending=False).index)
       .head(12).to_string(index=False))
@@ -7705,11 +7744,10 @@ _zorunlu_hs = sum(_coverage_alt_sinir(ds, _v, k) for (ds, _v), k in talep.items(
                   and dt.date.fromisoformat(ds) not in TATIL)
 # FİİLEN atanan — df_cov'dan (tahmin YOK, çözümün kendi sayısı)
 _cov_d = df_cov["tarih"].map(dt.date.fromisoformat)
-_at_hs  = int(df_cov.loc[(_cov_d.map(lambda d: d.weekday() >= 5))
-                         & (~_cov_d.isin(TATIL)), "atanan"].sum())
-_at_tat = int(df_cov.loc[_cov_d.isin(TATIL), "atanan"].sum())
-_at_hi  = int(df_cov.loc[(_cov_d.map(lambda d: d.weekday() < 5))
-                         & (~_cov_d.isin(TATIL)), "atanan"].sum())
+_cov_kisi = df_cov["atanan"] + df_cov["ingilizceci_ek"]     # çalışan herkes (gece İngilizceci dahil)
+_at_hs  = int(_cov_kisi[(_cov_d.map(lambda d: d.weekday() >= 5)) & (~_cov_d.isin(TATIL))].sum())
+_at_tat = int(_cov_kisi[_cov_d.isin(TATIL)].sum())
+_at_hi  = int(_cov_kisi[(_cov_d.map(lambda d: d.weekday() < 5)) & (~_cov_d.isin(TATIL))].sum())
 # hafta sonunun MESAİ / NORM kırılımı — roster_2 (H22) ile BİREBİR aynı ölçü.
 # E (hafta sonu çalışma) = mesai_gun + norm_gun kimliği H22'de kanıtlı:
 #   mesai = max(0, E − borç),  norm = min(E, borç)   → toplamı her zaman E
@@ -8350,15 +8388,22 @@ print(f"TABLO A (takım kırılımı): {len(df_takim_detay)} satır")
 print(df_takim_detay.head(20).to_string(index=False))
 
 # --- TABLO B: gün × vardiya → ihtiyaç vs gerçekleşen (takımsız, tekil) ---
+# gerceklesen: çalışan herkes | ingilizceci_ek: gecede ihtiyaca sayılmayan İngilizceci
+# fark: İngilizceci ek hariç (H10/H25 ile aynı ölçü)
 satir = []
 for (ds, v), kisi in talep.items():
     atanan = 0
+    _eng_ek = 0
+    _eng_disi = (INGILIZCE.get("gece_coverage_disi") and eng_agents
+                 and saat[(ds, v)][0] in GECE_BASLANGIC)
     for a in AGENTS:
         if (a, ds, v) in x and solver.Value(x[(a, ds, v)]) == 1:
             atanan += 1
+            _eng_ek += int(bool(_eng_disi) and a in eng_agents)
     bas, bit = saat[(ds, v)]
     satir.append({"tarih": ds, "vardiya": v, "saat": f"{bas}-{bit}",
-                  "ihtiyac": kisi, "gerceklesen": atanan, "fark": atanan - kisi})
+                  "ihtiyac": kisi, "gerceklesen": atanan, "ingilizceci_ek": _eng_ek,
+                  "fark": atanan - _eng_ek - kisi})
 df_vardiya = pd.DataFrame(satir).sort_values(["tarih", "vardiya"])
 print(f"\nTABLO B (vardiya bazında, takımsız): {len(df_vardiya)} satır")
 print(df_vardiya.head(20).to_string(index=False))
@@ -8595,7 +8640,7 @@ for T, uyeler in takimlar.items():
             if len(_t) != 1:
                 continue
             _tek = next(iter(_t))
-            if GECE_TAKIM_DISI and _tek in _h19_gece_tip:
+            if _tek in _h19_gece_tip:                # gece (H14C) / takım dışı akşam (GOLD)
                 continue                       # gece nöbetçisi (H14C) takım tipine
                                                #   dahil DEĞİL → ne moda girer ne ihlal
             _ut[a] = _tek
@@ -8606,8 +8651,7 @@ for T, uyeler in takimlar.items():
         for a, _t in _ut.items():
             # SAPMA yalnız FİZİKSEL imkânsızlıkta meşru (H19): takımın tipi o
             # üyeye YASAK (tip_yasak) ya da o hafta o tipte hiç değişkeni yok.
-            if (_t == _mod or (a, _mod) in tip_yasak or (a, wk, _mod) not in agent_tip
-                    or (_mod in GECE_BASLANGIC and (a, wk) in h20i_gece_engel)):   # H20I engeli
+            if _t == _mod or (a, _mod) in tip_yasak or (a, wk, _mod) not in agent_tip:
                 continue
             if a in eng_agents and (_t in GECE_BASLANGIC or (
                     _t == INGILIZCE["hafta_ici"]["sabah_saat"]
@@ -8655,7 +8699,8 @@ _i = []
 if eng_agents:
     _es28 = INGILIZCE["hafta_ici"]["sabah_saat"]
     _sg28 = INGILIZCE["hafta_ici"]["sabah_grubu"]
-    _smin28 = INGILIZCE["hafta_ici"].get("sabah_min", 0)
+    _smin28 = (INGILIZCE["hafta_ici"].get("sabah_min", 0)
+               + INGILIZCE["hafta_ici"].get("sabah_bonus", 0))      # GOLD: min + bonus
     for wk, gunler in haftalar.items():
         if wk in tatil_haftalari or wk == KILIT_HAFTA:
             continue
@@ -8836,23 +8881,11 @@ if GECE_HAFTA_KESINTISIZ:
             _gece = [d for d in _pc if d in _g and _g[d][0] in GECE_BASLANGIC]
             if not _gece:
                 continue                       # bu hafta gece kişisi değil
-            _mk = a in mesai_yok
-            _zor = [d for d in _pc if d.weekday() < (4 if _mk else 5)]
-            _kes = [d for d in _zor if d not in _gece]
+            _kes = [d for d in _pc if d not in _gece]
             if _kes:
                 _i.append((a, f"W{wk[1]}: gece haftası ama {', '.join(str(d) for d in _kes)} gece değil"))
             _ct = [d for d in _gd if d.weekday() == 5 and d in _g]
             _ct_gunduz = [d for d in _ct if _g[d][0] not in GECE_BASLANGIC]
-            if _mk:                            # mesaiye kalamaz: Cuma off, Cmt gece, Pazar off
-                _cu = [d for d in _pc if d.weekday() == 4 and d in _g]
-                if _cu:
-                    _i.append((a, f"W{wk[1]}: mesaiye kalamaz gececi ama Cuma {_cu[0]} çalışma"))
-                _ctp = [d for d in _gd if d.weekday() == 5]
-                if _ctp and not (_ctp[0] in _g and _g[_ctp[0]][0] in GECE_BASLANGIC):
-                    _i.append((a, f"W{wk[1]}: mesaiye kalamaz gececi ama Cmt {_ctp[0]} gece değil"))
-                _pzm = [d for d in _gd if d.weekday() == 6 and d in _g]
-                if _pzm:
-                    _i.append((a, f"W{wk[1]}: mesaiye kalamaz gececi ama Pazar {_pzm[0]} çalışma"))
             if _ct_gunduz:
                 _i.append((a, f"W{wk[1]}: gece haftası ama Cmt {_ct_gunduz[0]} "
                               f"{_g[_ct_gunduz[0]][0]} (gece ya da off olmalı)"))
@@ -8864,36 +8897,12 @@ if GECE_HAFTA_KESINTISIZ:
             if _pzr and len(_ct) > len(_ct_gunduz):
                 _i.append((a, f"W{wk[1]}: Cmt gece + Pazar {_pzr[0]} ikisi de çalışma"))
             if GECE_HAFTA_OFF_T_ENGEL:
-                _ot = [d for d in (_zor + ([d for d in _gd if d.weekday() == 5] if _mk else []))
-                       if d in off_soft_map.get(a, set())]
+                _ot = [d for d in _pc if d in off_soft_map.get(a, set())]
                 if _ot:
                     _i.append((a, f"W{wk[1]}: gece haftası ama off_t {_ot[0]}"))
 _kd_ekle("H20I gece haftası Pzt–Cum kesintisiz + Cmt gece/off", "agent×hafta", _i,
-         f"kapsam {len(_h20i_kapsam)} agent (hamile/süt + İngilizceci hariç; mesaiye kalamaz "
-         f"Pzt–Per + Cmt gece)" if GECE_HAFTA_KESINTISIZ else "KURAL KAPALI (GECE_HAFTA_KESINTISIZ=False)")
-
-# H20I Cmt önceliği: gececi Cmt off iken gececi olmayan (İngilizceci hariç) Cmt gecesinde mi?
-_i = []
-if GECE_HAFTA_KESINTISIZ and GECE_HAFTA_CMT_ONCELIK:
-    _kd_h20i = set(_h20i_kapsam)
-    for wk, gunler in sorted(haftalar.items()):
-        _gd = [dt.date.fromisoformat(ds) for ds in gunler]
-        _ctl = [d for d in _gd if d.weekday() == 5]
-        if not _ctl:
-            continue
-        _c = _ctl[0]
-        _gececi = {a for a in _kd_agent if a in _kd_h20i
-                   and any(d.weekday() < 5 and d in _kd_gv[a] and _kd_gv[a][d][0] in GECE_BASLANGIC
-                           for d in _gd)}
-        _cg = {a for a in _kd_agent if _c in _kd_gv[a] and _kd_gv[a][_c][0] in GECE_BASLANGIC}
-        _bos = sorted(_gececi - _cg)                   # Cmt gece çalışmayan gececi
-        _yab = sorted(a for a in _cg - _gececi if a not in eng_agents)
-        if _bos and _yab:
-            _i.append((str(_c), f"gececi olmayan {len(_yab)} kişi Cmt gecede ({', '.join(_yab[:3])}…), "
-                                f"{len(_bos)} gececi Cmt off ({', '.join(_bos[:3])}…)"))
-_kd_ekle("H20I Cmt gecesi önce o haftanın gececileri", "Cmt", _i,
-         "SERT" if (GECE_HAFTA_KESINTISIZ and GECE_HAFTA_CMT_ONCELIK)
-         else "KURAL KAPALI (GECE_HAFTA_CMT_ONCELIK=False)")
+         f"kapsam {len(_h20i_kapsam)} agent (mesaiye kalamaz + hamile/süt + İngilizceci hariç)"
+         if GECE_HAFTA_KESINTISIZ else "KURAL KAPALI (GECE_HAFTA_KESINTISIZ=False)")
 
 # ── COVERAGE BAND DENETİMİ (esnek band sapması sert ihlal değildir) ──
 _hs_i, _gc_i, _mk_i = [], [], []
@@ -8920,7 +8929,7 @@ _gu_i = [(_r.tarih, f"{_r.saat} talep {_r.talep} atanan {_r.atanan}")
          and _r.saat.split("-")[0] in GECE_BASLANGIC and _r.fark > GECE_BUFFER]
 _kd_ekle(f"H10 hafta içi gece ÜST sınırı (talep+{GECE_BUFFER})", "kova",
          _gu_i if _gece_ust_acik else [],
-         "SERT" if _gece_ust_acik else "kurulmadı (GECE_UST_SERT kapalı / rotasyon yok)")
+         "SERT" if _gece_ust_acik else "kurulmadı (GECE_UST_SERT kapalı ya da gece takım tipi)")
 _hgu_i = [(_r.tarih, f"{_r.saat} talep {_r.talep} atanan {_r.atanan}")
           for _r in df_cov.itertuples()
           if dt.date.fromisoformat(_r.tarih).weekday() >= 5
@@ -8948,8 +8957,8 @@ if TIP_MIN_TAKIM:
             continue
         _hi = [ds for ds in gunler if dt.date.fromisoformat(ds).weekday() < 5]
         for _t in hafta_tipler.get(wk, []):
-            if GECE_TAKIM_DISI and _t in _h19_gece_tip:
-                continue                       # gece takım tipi değil (H14C)
+            if _t in _h19_gece_tip:
+                continue                       # gece (H14C) / takım dışı akşam (GOLD) takım tipi değil
             _z = max((sum(talep[(ds, v)] for v in gun_vardiyalari[ds]
                           if (ds, v) in talep and saat[(ds, v)][0] == _t)
                       for ds in _hi), default=0)
@@ -9076,6 +9085,14 @@ if eng_agents:
             _i.append((f"{_wk[0]}-W{_wk[1]}", f"akşam takımlarında {_say} İngilizceci < {_mn}"))
     _kd_ekle("H19H haftalık akşam takımlarında İngilizceci", "hafta", _i,
              "ölçü: takımın hafta içi en sık başlangıcı; kurulmayan hafta sayılmaz")
+    _i = []                                        # GOLD: sabah takımı kuralı
+    for _wk, (_ss, _mn) in sorted(eng19h_sabah_hafta.items()):
+        _say = sum(_n for (T, _w, _t), _n in eng19h_sn.items()
+                   if _w == _wk and _kd_mod.get((T, _wk)) == _t)
+        if _say < _mn:
+            _i.append((f"{_wk[0]}-W{_wk[1]}", f"sabah takımlarında {_say} İngilizceci < {_mn}"))
+    _kd_ekle("H19H haftalık sabah takımlarında İngilizceci (GOLD)", "hafta", _i,
+             "ölçü: takımın hafta içi en sık başlangıcı; gece haftası + kurulmayan hafta sayılmaz")
     _i = []
     for T, _tv in sorted(eng19h_tavan.items()):
         _hs = sorted({_w for (T2, _w, _t) in eng19h_n
@@ -9090,8 +9107,11 @@ if eng_agents:
               for _k in ("sabah", "aksam", "gece")]
         _eks = any(_kd_say.get((ds, _k), 0) < eng_taban.get((ds, _k), 0)
                    for _k in ("sabah", "aksam", "gece"))
+        _bos = [_k for _k in ("sabah", "aksam") if (ds, _k) in eng_bonus     # GOLD: bonus boş
+                and _kd_say.get((ds, _k), 0) < eng_taban.get((ds, _k), 0) + eng_bonus[(ds, _k)]]
         print(f"  {ds:>12} {DAY_TR[dt.date.fromisoformat(ds).weekday()]:>4} "
-              f"{_h[0]:>7} {_h[1]:>7} {_h[2]:>7}" + ("   ⚠" if _eks else ""))
+              f"{_h[0]:>7} {_h[1]:>7} {_h[2]:>7}" + ("   ⚠" if _eks else "")
+              + (f"   ℹ bonus boş: {', '.join(_bos)}" if _bos and not _eks else ""))
     print("  İngilizceci gece haftaları: "
           + ", ".join(f"{a} {sorted(f'W{w[1]}' for w in _ws)}" for a, _ws in sorted(_kd_gw.items())))
 
@@ -9406,7 +9426,7 @@ for T in sorted(takimlar, key=lambda T: takim_ad_map.get(T, T)):
     # yorumu yapılmaz; gece adaleti adalet_kisi sayfasında (kişi bazlı)
     _yap = {"aksam": any(a not in sabah_agents for a in _uy), "gece": False}
     _d = _ad_durum(_ad_tkm_gec.get(T), _ad_tkm_bu.get(T), _ad_tkm_ort_g, _ad_tkm_ort_b, _yap)
-    if _ak_hafta and gecmis_katsayi.get((T, "aksam"), 0) > 0:
+    if _ak_hafta and gecmis_katsayi.get((T, "aksam")):
         _d.append(f"cezaya rağmen {_ak_hafta} hafta akşam"
                   + (" (İngilizceci tabanı)" if _ad_tkm_eng[T] else ""))
     _r["durum"] = " · ".join(_d) if _d else "✓"
@@ -9463,13 +9483,16 @@ if eng_agents:
     for ds in PLAN_GUNLER:
         _r = {"tarih": ds, "gun": DAY_TR[dt.date.fromisoformat(ds).weekday()],
               "gece_rotasyon": ENG_GECE_GUN.get(ds) or "serbest"}
-        _eks = []
+        _eks, _bos = [], []
         for kk, ad in (("sabah", "sabah"), ("aksam", "akşam"), ("gece", "gece")):
             _n, _h = _ig_say.get((ds, kk), 0), eng_taban.get((ds, kk), 0)
             _r[ad] = f"{_n} / {_h}" if _h else str(_n)
             if _n < _h:
                 _eks.append(ad)
-        _r["durum"] = ("⚠ eksik: " + ", ".join(_eks)) if _eks else "✓"
+            elif (ds, kk) in eng_bonus and _n < _h + eng_bonus[(ds, kk)]:   # GOLD: bonus boş
+                _bos.append(ad)
+        _r["durum"] = (("⚠ eksik: " + ", ".join(_eks)) if _eks
+                       else ("ℹ bonus boş: " + ", ".join(_bos)) if _bos else "✓")
         _ig_satir.append(_r)
     df_ing_gun = pd.DataFrame(_ig_satir)
     _ih_satir = []
@@ -9938,7 +9961,8 @@ roster_xl = pd.DataFrame(_satirlar).set_index("agent_name")
 #                   takım ve mesai kuralları gerçek kapasiteyi daha da düşürür.
 _hsk_gun = [ds for ds in PLAN_GUNLER if dt.date.fromisoformat(ds).weekday() >= 5]
 _hsk_cift = {g: (c, p) for c, p in hs_ciftleri for g in (c, p)}
-_hsk_at = df_cov.groupby("tarih")["atanan"].sum().to_dict() if len(df_cov) else {}
+_hsk_at = ((df_cov["atanan"] + df_cov["ingilizceci_ek"]).groupby(df_cov["tarih"]).sum().to_dict()
+           if len(df_cov) else {})                # çalışan herkes (gece İngilizceci dahil)
 _hsk_yaz = {ds: {a for a in AGENTS
                  if any(_kova_calisabilir(a, ds, v) for v in gun_vardiyalari.get(ds, []))}
             for ds in _hsk_gun}
@@ -10146,7 +10170,7 @@ with pd.ExcelWriter(XLSX_PATH, engine="openpyxl") as _xl:
     _wta = _xl.sheets["takim_adalet"]
     _ta_T = [None] + sorted(takimlar, key=lambda T: takim_ad_map.get(T, T))
     _ad_boya(_wta, cezali_satir={_i + 2 for _i, T in enumerate(_ta_T)
-                                 if T is not None and gecmis_katsayi.get((T, "aksam"), 0) > 0})
+                                 if T is not None and gecmis_katsayi.get((T, "aksam"))})
     _wta.column_dimensions["A"].width = 38
     _wta.column_dimensions[_wta.cell(row=1, column=_wta.max_column).column_letter].width = 60
     _wta.freeze_panes = "B2"
