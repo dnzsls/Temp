@@ -1,3 +1,3 @@
-# İngilizceci gecedeyken normal gececi var mı
-_g = df_cov[df_cov["ingilizceci_ek"] > 0][["tarih", "vardiya", "talep", "atanan", "ingilizceci_ek"]]
-print(_g.to_string(index=False))
+print("ayar:", INGILIZCE.get("gece_coverage_disi"))
+print("H10 güncel:", "_eng_gece_disi_kova" in globals(), globals().get("_eng_gece_disi_kova"))
+print("H25 kolonu:", "ingilizceci_ek" in df_cov.columns)
