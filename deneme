@@ -339,6 +339,7 @@ INGILIZCE = {
         # TEK BAŞINA AKŞAM ("en kötü" seçenek): takımın akşam hakkı dolduysa İngilizceci o hafta
         # takımından tek başına ayrılıp akşama gider. Değer = ayrılan (İngilizceci, hafta) başına ceza. 0 → kapalı.
         'tek_aksam_ceza': 200,
+        'tek_aksam_ust': 2,             # biri tek başına akşama giderse o hafta akşamdaki İngilizceci en çok bu kadar
         # AKŞAM + GECE ADALETİ (yumuşak): İngilizcecinin ay içi akşam haftası (15:00 dahil, takımla ya da
         # tek başına, W49 dahil) + hafta içi gece haftası birlikte sayılır. k. hafta (k−1)×değer ceza
         # → yük İngilizceciler arasında dağılır. 0 → kapalı.
@@ -4164,6 +4165,7 @@ _h19_gece_muaf = 0         # gece nöbetçisi olduğu için cezadan muaf (üye,h
 takim_tip, takim_sapan = {}, {}
 eng19_sabah = {}           # hafta → [(agent, geçen, takımıyla 08, mecburi)] — 08 fazlası
 eng19_ak_ayr = {}          # (İngilizceci, hafta) → 1: takımından ayrılıp TEK BAŞINA akşamda (H19H sayar)
+eng19_ak_tipler = {}       # (İngilizceci, hafta) → akşam tipi değişkenleri (tek başına sınırı sayar)
 _tek19 = INGILIZCE["hafta_ici"].get("tek_aksam_ceza", 0) if INGILIZCE.get("enabled") else 0
 
 
@@ -4279,6 +4281,8 @@ for T, uyeler in takimlar.items():
                 # (3) TEK BAŞINA AKŞAM: takımı akşamda değilken akşama ayrılabilir (cezalı, W_TAKIM'dan muaf)
                 _akt19 = [agent_tip[(a, wk, t)] for t in INGILIZCE["hafta_ici"]["aksam_grubu"]
                           if (a, wk, t) in agent_tip and (a, t) not in tip_yasak]
+                eng19_ak_tipler[(a, wk)] = [agent_tip[(a, wk, t)] for t in INGILIZCE["hafta_ici"]["aksam_grubu"]
+                                            if (a, wk, t) in agent_tip and (a, t) not in tip_yasak]
                 if _tek19 > 0 and _akt19:
                     _e19 = model.NewBoolVar(f"engtek_{a}_{wk[0]}{wk[1]}")
                     _kt_h19.append(model.Add(_e19 <= sum(_akt19)))   # 1 ise o hafta akşam tipinde
@@ -4312,6 +4316,20 @@ if _h19_cezali:
     amac.append(W_TAKIM * sum(_h19_cezali))
 if eng19_ak_ayr:                                   # İngilizceci tek başına akşam: en kötü seçenek
     amac.append(_tek19 * sum(eng19_ak_ayr.values()), etiket="H19 İngilizceci tek başına akşam")
+
+# TEK BAŞINA AKŞAM SINIRI (SERT): o hafta biri tek başına akşama gittiyse akşamdaki toplam
+#   İngilizceci ≤ tek_aksam_ust (H0) → kapı yalnız İngilizce akşam ihtiyacı için,
+#   genel akşam açığını kapatmak için kullanılamaz.
+_ak_k19 = INGILIZCE["hafta_ici"]["tek_aksam_ust"]
+_kt_19ts = []
+for _wk in sorted({w for (_a, w) in eng19_ak_ayr}):
+    _var19 = model.NewBoolVar(f"engtekvar_{_wk[0]}{_wk[1]}")      # o hafta tek başına giden var mı
+    for (_a, w), _v in eng19_ak_ayr.items():
+        if w == _wk:
+            model.Add(_var19 >= _v)
+    _top19 = [_v for (_a, w), _L in eng19_ak_tipler.items() if w == _wk for _v in _L]
+    _kt_19ts.append(model.Add(sum(_top19) <= _ak_k19).OnlyEnforceIf(_var19))
+_tes_ekle("H19_tek_aksam_siniri", *_kt_19ts)
 
 # İNGİLİZCECİ AKŞAM + GECE ADALETİ (yumuşak): her yeni geç hafta (akşam ya da gece) bir öncekinden pahalı
 eng19_aksam_n = {}                                 # İngilizceci → ay içi akşam + gece haftası sayısı
@@ -4368,7 +4386,8 @@ if eng_agents:
           f"{INGILIZCE['hafta_ici'].get('sabah_min', 0)} kişi takımından ayrılır")
     print(f"  İngilizceci TEK BAŞINA AKŞAM kapısı: "
           + (f"{len(eng19_ak_ayr)} (İngilizceci, hafta) — takımı akşamda değilken akşama ayrılabilir, "
-             f"ayrılma başına ceza {_tek19} (W_TAKIM'dan muaf)" if _tek19 > 0 else "KAPALI (tek_aksam_ceza=0)"))
+             f"ayrılma başına ceza {_tek19} (W_TAKIM'dan muaf); o hafta akşamdaki İngilizceci ≤ {_ak_k19} (tek_aksam_ust) [SERT]"
+             if _tek19 > 0 else "KAPALI (tek_aksam_ceza=0)"))
     print(f"  İngilizceci akşam+gece adaleti [YUMUŞAK]: "
           + (f"{len(eng19_aksam_n)} İngilizceci — k. geç hafta (k−1)×{_adl19} ceza "
              f"(akşam 15:00 dahil + hafta içi gece, W49 dahil)" if _adl19 > 0 else "KAPALI (aksam_adalet_ceza=0)"))
