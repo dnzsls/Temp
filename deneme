@@ -1,7 +1,8 @@
 # Sedef takımı neden akşama gitmiyor? Hafta hafta 15:00 zirvesi, takım kapasitesi, seçim
 _kapd = globals().get("takim_etkin_tip_max", takim_etkin_tip)
-T = next(t for (t, w, b) in takim_tip if "sedef" in t)
-print("takım:", T, "| akşam geçmiş katsayısı:", gecmis_katsayi.get((T, "aksam")),
+T = next(t for t, ad in takim_ad_map.items() if "sedef" in str(ad).lower())
+print("takım:", takim_ad_map[T], "| anahtar:", T,
+      "| akşam geçmiş katsayısı:", gecmis_katsayi.get((T, "aksam")),
       "| TIP_FAZLA_BUFFER:", TIP_FAZLA_BUFFER)
 for wk in sorted({w for (t, w, b) in takim_tip if t == T}):
     _hi = [ds for ds in PLAN_GUNLER
