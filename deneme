@@ -1,46 +1,39 @@
-CREATE TABLE BNS_BA_LISTE_V2 AS
-SELECT x.*,
-       CASE
-         WHEN x.detay_ham IN ('Kredi Kartı Yapılandırma', 'KK Yapılandırma (son ödeme haftada değil)')
-              THEN 'Kredi Kartı Yapılandırma'
-         WHEN x.detay_ham IN ('Kredi Kartı Borç Ödeme ve İşlemleri', 'KK Borç Ödeme (son ödeme haftada değil)')
-              THEN 'Kredi Kartı Borç Ödeme ve İşlemleri'
-         ELSE x.detay_ham
-       END AS ALT_KIRILIM,
-       CASE
-         WHEN x.detay_ham IN ('Kredi Kartı Yapılandırma', 'Kredi Kartı Borç Ödeme ve İşlemleri', 'Esnek Hesap Borç Ödeme')
-              THEN 1 ELSE 0
-       END AS SON_ODEME_HAFTADA
-FROM (
-      SELECT l.*,
-             CASE
-               WHEN l.call_reason_1_detail IN ('Bireysel Kredi Borç Ödeme', 'Eşleşmedi')
-                AND l.faiz > 0
-                    THEN 'KK Yapılandırma (son ödeme haftada değil)'
-               WHEN l.call_reason_1_detail IN ('Bireysel Kredi Borç Ödeme', 'Eşleşmedi')
-                AND l.donem_borcu_tl > 0
-                    THEN 'KK Borç Ödeme (son ödeme haftada değil)'
-               ELSE l.call_reason_1_detail
-             END AS detay_ham
-      FROM BNS_BA_LISTE l
-     ) x;
+-- a) Model haftasında borç ödeme için arayanlar (kişi tekil)
+CREATE TABLE BNS_BA_CAGRI AS
+SELECT DISTINCT
+       t.SKOR_TARIHI,
+       c.PARTY_ID,
+       c.CALL_REASON_PRODUCT_GROUP_VAL  AS URUN,
+       c.CALL_REASON_DETAIL_GROUP_VALUE AS DETAY
+FROM DM_CAD.MVA_MIM_CALL_RSN_TARGET_WEEKLY c
+INNER JOIN BNS_BOT_TARIH t
+        ON c.TRANSACTION_TIME >= t.SKOR_TARIHI + 1
+       AND c.TRANSACTION_TIME <  t.SKOR_TARIHI + 8
+WHERE c.CALL_REASON_TRX_GRP_VAL = 'BORC_ODEME_ISLEMLERI'
+  AND c.TRANSACTION_TIME >= (SELECT MIN(SKOR_TARIHI) + 1 FROM BNS_BOT_TARIH)
+  AND c.TRANSACTION_TIME <  (SELECT MAX(SKOR_TARIHI) + 8 FROM BNS_BOT_TARIH);
 
--- Kontrol
-SELECT data_date, ALT_KIRILIM, SON_ODEME_HAFTADA, COUNT(*) AS KISI
-FROM BNS_BA_LISTE_V2
-GROUP BY data_date, ALT_KIRILIM, SON_ODEME_HAFTADA
-ORDER BY data_date, ALT_KIRILIM, SON_ODEME_HAFTADA DESC;
+-- b) Tablo 1: alt kırılım başına arayan oranı
+SELECT l.data_date,
+       l.ALT_KIRILIM,
+       COUNT(*)                                      AS KISI,
+       COUNT(c.PARTY_ID)                             AS BORC_ARAYAN,
+       ROUND(100 * COUNT(c.PARTY_ID) / COUNT(*), 2)  AS YUZDE_ARAYAN
+FROM BNS_BA_LISTE_V2 l
+LEFT JOIN (SELECT DISTINCT SKOR_TARIHI, PARTY_ID FROM BNS_BA_CAGRI) c
+       ON c.SKOR_TARIHI = l.data_date
+      AND c.PARTY_ID    = l.party_id
+GROUP BY l.data_date, l.ALT_KIRILIM
+ORDER BY l.data_date, KISI DESC;
 
-
-
-
-
-       CASE
-         WHEN x.detay_ham IN ('Kredi Kartı Yapılandırma', 'KK Yapılandırma (son ödeme haftada değil)')
-              THEN 'Kredi Kartı Yapılandırma'
-         WHEN x.detay_ham IN ('Kredi Kartı Borç Ödeme ve İşlemleri', 'KK Borç Ödeme (son ödeme haftada değil)')
-              THEN 'Kredi Kartı Borç Ödeme ve İşlemleri'
-         WHEN x.detay_ham = 'Eşleşmedi'
-              THEN 'Diğer'
-         ELSE x.detay_ham
-       END AS ALT_KIRILIM,
+-- c) Tablo 2: bizim alt kırılım × gerçek ürün / detay (3 hafta toplam, kişi)
+SELECT l.ALT_KIRILIM,
+       c.URUN,
+       c.DETAY,
+       COUNT(*) AS KISI
+FROM BNS_BA_LISTE_V2 l
+INNER JOIN BNS_BA_CAGRI c
+        ON c.SKOR_TARIHI = l.data_date
+       AND c.PARTY_ID    = l.party_id
+GROUP BY l.ALT_KIRILIM, c.URUN, c.DETAY
+ORDER BY l.ALT_KIRILIM, KISI DESC;
