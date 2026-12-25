@@ -1,23 +1,86 @@
-# %% [DENEME] — 2 SAHTE PT (yalnız deneme; canlıda ÇALIŞTIRMA)
-_df = globals().get("df_agents", globals().get("df_agent")).copy()
-_k = {c.lower().strip(): c for c in _df.columns}            # kolon adı büyük/küçük harf farkı
-_vip = _df[_df[_k["line_based_main_group"]].astype(str).str.strip() == "vipplus_cagrilar"]
-_sablon = _vip.iloc[0]                                      # gerçek bir VIP satırı şablon
+CREATE TABLE BNS_BA_LISTE AS
+SELECT kitle.data_date,
+       kitle.party_id,
+       kitle.profile_probability_1,
+       tahmin_reason.call_reason_1,
+       tahmin_reason.call_reason_1_prfl_probability,
 
-_yeni = []
-for _kod, _ad, _hamile in [("DUMMY_PT1", "DENEME PT normal", 0),
-                           ("DUMMY_PT2", "DENEME PT hamile", 1)]:
-    _r = _sablon.copy()
-    _r[_k["agent_user_code"]] = _kod
-    _r[_k["agent_name"]] = _ad
-    for _f in _k:                                           # tüm flag'leri sıfırla
-        if _f.endswith("_flg"):
-            _r[_k[_f]] = 0
-    _r[_k["kismi_calisan_flg"]] = 1
-    if "hamile_flg" in _k:
-        _r[_k["hamile_flg"]] = _hamile
-    _yeni.append(_r)
+       CASE
+         WHEN kk_statement.faiz > 0               THEN 'Kredi Kartı Yapılandırma'
+         WHEN kk_statement.donem_borcu_tl >= 5000 THEN 'Kredi Kartı Borç Ödeme ve İşlemleri'
+         WHEN urun_sahipligi.bik_flg = 1          THEN 'Bireysel Kredi Borç Ödeme'
+         WHEN eh_statement.eh_borc > 0            THEN 'Esnek Hesap Borç Ödeme'
+         ELSE                                          'Eşleşmedi'
+       END AS call_reason_1_detail,
 
-df_agents = pd.concat([_df, pd.DataFrame(_yeni)], ignore_index=True)
-print(f"sahte PT eklendi: {[r[_k['agent_user_code']] for r in _yeni]}  |  VIP kişi: "
-      f"{len(_vip)} → {len(_vip) + 2}  |  takım: {_sablon[_k['teamleader_name']]}")
+       kk_statement.son_odeme,
+       kk_statement.donem_borcu_tl,
+       kk_statement.onceki_borc,
+       kk_statement.faiz,
+       eh_statement.eh_son_odeme,
+       eh_statement.eh_borc,
+       urun_sahipligi.bik_flg,
+       urun_sahipligi.esnek_hesap_flg,
+       urun_sahipligi.fatura_odemesi_flg,
+       urun_sahipligi.kredi_karti_flg
+
+FROM (
+      SELECT *
+      FROM DM_CAD.OUT_MIM_CALL_ESTIMATION_MODEL
+      WHERE ADJUSTED_MODEL_SCORE = 1
+        AND data_date IN (SELECT SKOR_TARIHI FROM BNS_BOT_TARIH)
+     ) kitle
+
+LEFT JOIN (
+      SELECT *
+      FROM DM_CAD.OUT_MIM_CALL_REASON_ADJ_MODEL
+      WHERE data_date IN (SELECT SKOR_TARIHI FROM BNS_BOT_TARIH)
+     ) tahmin_reason ON kitle.PARTY_ID = tahmin_reason.PARTY_ID AND kitle.data_date = tahmin_reason.data_date
+
+-- Kart: son ödemesi model haftasında olanlar
+LEFT JOIN (
+      SELECT t.SKOR_TARIHI,
+             TO_NUMBER(b.PRIMARY_OWNER_PARTY_ID) AS PARTY_ID,
+             MIN(x.DUE_DATE)                     AS SON_ODEME,
+             SUM(x.CURR_TERM_DEBT_AMOUNT_TL)     AS DONEM_BORCU_TL,
+             SUM(x.PREV_TERM_DEBT_AMOUNT)        AS ONCEKI_BORC,
+             SUM(x.INTEREST_DUE_AMOUNT)          AS FAIZ
+      FROM EDW.CON_CC_STATEMENT x
+      INNER JOIN EDW.CON_CREDIT_CARD b ON x.CONTRACT_ID = b.CONTRACT_ID
+      INNER JOIN BNS_BOT_TARIH t
+              ON x.DUE_DATE >= t.SKOR_TARIHI + 2
+             AND x.DUE_DATE <  t.SKOR_TARIHI + 9
+      WHERE x.STATEMENT_DATE >= (SELECT MIN(SKOR_TARIHI) - 40 FROM BNS_BOT_TARIH)
+        AND x.CURR_TERM_DEBT_AMOUNT_TL > 0
+      GROUP BY t.SKOR_TARIHI, TO_NUMBER(b.PRIMARY_OWNER_PARTY_ID)
+     ) kk_statement ON kitle.PARTY_ID = kk_statement.PARTY_ID AND kitle.DATA_DATE = kk_statement.SKOR_TARIHI
+
+-- Esnek hesap: son ödemesi model haftasında olanlar
+LEFT JOIN (
+      SELECT t.SKOR_TARIHI,
+             TO_NUMBER(e.PRIMARY_OWNER_PARTY_ID) AS PARTY_ID,
+             MIN(s.LAST_PAYMENT_DATE)            AS EH_SON_ODEME,
+             SUM(s.TOT_DEBT_AMOUNT)              AS EH_BORC
+      FROM EDW.CON_OVERDRAFT_STATEMENT s
+      INNER JOIN EDW.CON_OVERDRAFT e ON s.CONTRACT_ID = e.CONTRACT_ID
+      INNER JOIN BNS_BOT_TARIH t
+              ON s.LAST_PAYMENT_DATE >= t.SKOR_TARIHI + 2
+             AND s.LAST_PAYMENT_DATE <  t.SKOR_TARIHI + 9
+      WHERE s.STATEMENT_DATE >= (SELECT MIN(SKOR_TARIHI) - 40 FROM BNS_BOT_TARIH)
+        AND s.TOT_DEBT_AMOUNT > 0
+      GROUP BY t.SKOR_TARIHI, TO_NUMBER(e.PRIMARY_OWNER_PARTY_ID)
+     ) eh_statement ON kitle.PARTY_ID = eh_statement.PARTY_ID AND kitle.DATA_DATE = eh_statement.SKOR_TARIHI
+
+-- Ürün sahipliği
+LEFT JOIN (
+      SELECT a.data_date, a.party_id,
+             MAX(CASE WHEN a.PRODUCT_GROUP_ID = 4  AND a.own_product_flg = 1 THEN 1 ELSE 0 END) AS bik_flg,
+             MAX(CASE WHEN a.PRODUCT_GROUP_ID = 21 AND a.own_product_flg = 1 THEN 1 ELSE 0 END) AS esnek_hesap_flg,
+             MAX(CASE WHEN a.PRODUCT_GROUP_ID = 25 AND a.own_product_flg = 1 THEN 1 ELSE 0 END) AS fatura_odemesi_flg,
+             MAX(CASE WHEN a.PRODUCT_GROUP_ID = 39 AND a.own_product_flg = 1 THEN 1 ELSE 0 END) AS kredi_karti_flg
+      FROM DM.CNF_CUSTOMER_PRD_SUMMARY_DAILY a
+      WHERE a.data_date IN (SELECT SKOR_TARIHI FROM BNS_BOT_TARIH)
+      GROUP BY a.data_date, a.party_id
+     ) urun_sahipligi ON kitle.PARTY_ID = urun_sahipligi.PARTY_ID AND kitle.DATA_DATE = urun_sahipligi.DATA_DATE
+
+WHERE tahmin_reason.call_reason_1 = 'Borç ödeme işlemleri';
