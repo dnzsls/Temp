@@ -6,13 +6,20 @@ SELECT kitle.data_date,
        tahmin_reason.call_reason_1_prfl_probability,
 
        CASE
-         WHEN kk_statement.faiz > 0               THEN 'Kredi Kartı Yapılandırma'
-         WHEN kk_statement.donem_borcu_tl >= 5000 THEN 'Kredi Kartı Borç Ödeme ve İşlemleri'
-         WHEN urun_sahipligi.bik_flg = 1          THEN 'Bireysel Kredi Borç Ödeme'
-         WHEN eh_statement.eh_borc > 0            THEN 'Esnek Hesap Borç Ödeme'
-         ELSE                                          'Eşleşmedi'
+         WHEN kk_statement.son_odeme >= kitle.data_date + 2
+          AND kk_statement.son_odeme <  kitle.data_date + 9
+          AND kk_statement.faiz > 0                         THEN 'Kredi Kartı Yapılandırma'
+         WHEN kk_statement.son_odeme >= kitle.data_date + 2
+          AND kk_statement.son_odeme <  kitle.data_date + 9
+          AND kk_statement.donem_borcu_tl >= 5000           THEN 'Kredi Kartı Borç Ödeme ve İşlemleri'
+         WHEN urun_sahipligi.bik_flg = 1                    THEN 'Bireysel Kredi Borç Ödeme'
+         WHEN eh_statement.eh_son_odeme >= kitle.data_date + 2
+          AND eh_statement.eh_son_odeme <  kitle.data_date + 9
+          AND eh_statement.eh_borc > 0                      THEN 'Esnek Hesap Borç Ödeme'
+         ELSE                                                    'Eşleşmedi'
        END AS call_reason_1_detail,
 
+       kk_statement.ekstre_tarihi,
        kk_statement.son_odeme,
        kk_statement.donem_borcu_tl,
        kk_statement.onceki_borc,
@@ -25,6 +32,7 @@ SELECT kitle.data_date,
        urun_sahipligi.kredi_karti_flg
 
 FROM (
+      -- Kitle: arama modeli "arar" dediği kişiler, test haftaları
       SELECT *
       FROM DM_CAD.OUT_MIM_CALL_ESTIMATION_MODEL
       WHERE ADJUSTED_MODEL_SCORE = 1
@@ -32,48 +40,72 @@ FROM (
      ) kitle
 
 LEFT JOIN (
+      -- Neden modeli: ilk 3 neden
       SELECT *
       FROM DM_CAD.OUT_MIM_CALL_REASON_ADJ_MODEL
       WHERE data_date IN (SELECT SKOR_TARIHI FROM BNS_BOT_TARIH)
      ) tahmin_reason ON kitle.PARTY_ID = tahmin_reason.PARTY_ID AND kitle.data_date = tahmin_reason.data_date
 
--- Kart: son ödemesi model haftasında olanlar
 LEFT JOIN (
-      SELECT t.SKOR_TARIHI,
-             TO_NUMBER(b.PRIMARY_OWNER_PARTY_ID) AS PARTY_ID,
-             MIN(x.DUE_DATE)                     AS SON_ODEME,
-             SUM(x.CURR_TERM_DEBT_AMOUNT_TL)     AS DONEM_BORCU_TL,
-             SUM(x.PREV_TERM_DEBT_AMOUNT)        AS ONCEKI_BORC,
-             SUM(x.INTEREST_DUE_AMOUNT)          AS FAIZ
-      FROM EDW.CON_CC_STATEMENT x
-      INNER JOIN EDW.CON_CREDIT_CARD b ON x.CONTRACT_ID = b.CONTRACT_ID
-      INNER JOIN BNS_BOT_TARIH t
-              ON x.DUE_DATE >= t.SKOR_TARIHI + 2
-             AND x.DUE_DATE <  t.SKOR_TARIHI + 9
-      WHERE x.STATEMENT_DATE >= (SELECT MIN(SKOR_TARIHI) - 40 FROM BNS_BOT_TARIH)
-        AND x.CURR_TERM_DEBT_AMOUNT_TL > 0
-      GROUP BY t.SKOR_TARIHI, TO_NUMBER(b.PRIMARY_OWNER_PARTY_ID)
+      -- Kart: her kartın skor tarihine kadar kesilmiş son ekstresi
+      SELECT y.SKOR_TARIHI,
+             y.PARTY_ID,
+             MAX(y.STATEMENT_DATE)           AS EKSTRE_TARIHI,
+             MAX(y.DUE_DATE)                 AS SON_ODEME,
+             SUM(y.CURR_TERM_DEBT_AMOUNT_TL) AS DONEM_BORCU_TL,
+             SUM(y.PREV_TERM_DEBT_AMOUNT)    AS ONCEKI_BORC,
+             SUM(y.INTEREST_DUE_AMOUNT)      AS FAIZ
+      FROM (
+            SELECT t.SKOR_TARIHI,
+                   TO_NUMBER(b.PRIMARY_OWNER_PARTY_ID) AS PARTY_ID,
+                   x.STATEMENT_DATE,
+                   x.DUE_DATE,
+                   x.CURR_TERM_DEBT_AMOUNT_TL,
+                   x.PREV_TERM_DEBT_AMOUNT,
+                   x.INTEREST_DUE_AMOUNT,
+                   ROW_NUMBER() OVER (PARTITION BY t.SKOR_TARIHI, x.CONTRACT_ID
+                                      ORDER BY x.STATEMENT_DATE DESC) AS RN
+            FROM EDW.CON_CC_STATEMENT x
+            INNER JOIN EDW.CON_CREDIT_CARD b ON x.CONTRACT_ID = b.CONTRACT_ID
+            INNER JOIN BNS_BOT_TARIH t
+                    ON x.STATEMENT_DATE <= t.SKOR_TARIHI
+                   AND x.STATEMENT_DATE >  t.SKOR_TARIHI - 40
+            WHERE x.STATEMENT_DATE >= (SELECT MIN(SKOR_TARIHI) - 40 FROM BNS_BOT_TARIH)
+              AND x.STATEMENT_DATE <= (SELECT MAX(SKOR_TARIHI)      FROM BNS_BOT_TARIH)
+           ) y
+      WHERE y.RN = 1
+      GROUP BY y.SKOR_TARIHI, y.PARTY_ID
      ) kk_statement ON kitle.PARTY_ID = kk_statement.PARTY_ID AND kitle.DATA_DATE = kk_statement.SKOR_TARIHI
 
--- Esnek hesap: son ödemesi model haftasında olanlar
 LEFT JOIN (
-      SELECT t.SKOR_TARIHI,
-             TO_NUMBER(e.PRIMARY_OWNER_PARTY_ID) AS PARTY_ID,
-             MIN(s.LAST_PAYMENT_DATE)            AS EH_SON_ODEME,
-             SUM(s.TOT_DEBT_AMOUNT)              AS EH_BORC
-      FROM EDW.CON_OVERDRAFT_STATEMENT s
-      INNER JOIN EDW.CON_OVERDRAFT e ON s.CONTRACT_ID = e.CONTRACT_ID
-      INNER JOIN BNS_BOT_TARIH t
-              ON s.LAST_PAYMENT_DATE >= t.SKOR_TARIHI + 2
-             AND s.LAST_PAYMENT_DATE <  t.SKOR_TARIHI + 9
-      WHERE s.STATEMENT_DATE >= (SELECT MIN(SKOR_TARIHI) - 40 FROM BNS_BOT_TARIH)
-        AND s.TOT_DEBT_AMOUNT > 0
-      GROUP BY t.SKOR_TARIHI, TO_NUMBER(e.PRIMARY_OWNER_PARTY_ID)
+      -- Esnek hesap: her hesabın skor tarihine kadar kesilmiş son ekstresi
+      SELECT y.SKOR_TARIHI,
+             y.PARTY_ID,
+             MAX(y.LAST_PAYMENT_DATE) AS EH_SON_ODEME,
+             SUM(y.TOT_DEBT_AMOUNT)   AS EH_BORC
+      FROM (
+            SELECT t.SKOR_TARIHI,
+                   TO_NUMBER(e.PRIMARY_OWNER_PARTY_ID) AS PARTY_ID,
+                   s.LAST_PAYMENT_DATE,
+                   s.TOT_DEBT_AMOUNT,
+                   ROW_NUMBER() OVER (PARTITION BY t.SKOR_TARIHI, s.CONTRACT_ID
+                                      ORDER BY s.STATEMENT_DATE DESC) AS RN
+            FROM EDW.CON_OVERDRAFT_STATEMENT s
+            INNER JOIN EDW.CON_OVERDRAFT e ON s.CONTRACT_ID = e.CONTRACT_ID
+            INNER JOIN BNS_BOT_TARIH t
+                    ON s.STATEMENT_DATE <= t.SKOR_TARIHI
+                   AND s.STATEMENT_DATE >  t.SKOR_TARIHI - 40
+            WHERE s.STATEMENT_DATE >= (SELECT MIN(SKOR_TARIHI) - 40 FROM BNS_BOT_TARIH)
+              AND s.STATEMENT_DATE <= (SELECT MAX(SKOR_TARIHI)      FROM BNS_BOT_TARIH)
+           ) y
+      WHERE y.RN = 1
+      GROUP BY y.SKOR_TARIHI, y.PARTY_ID
      ) eh_statement ON kitle.PARTY_ID = eh_statement.PARTY_ID AND kitle.DATA_DATE = eh_statement.SKOR_TARIHI
 
--- Ürün sahipliği
 LEFT JOIN (
-      SELECT a.data_date, a.party_id,
+      -- Ürün sahipliği: kredi, esnek hesap, fatura, kart
+      SELECT a.data_date,
+             a.party_id,
              MAX(CASE WHEN a.PRODUCT_GROUP_ID = 4  AND a.own_product_flg = 1 THEN 1 ELSE 0 END) AS bik_flg,
              MAX(CASE WHEN a.PRODUCT_GROUP_ID = 21 AND a.own_product_flg = 1 THEN 1 ELSE 0 END) AS esnek_hesap_flg,
              MAX(CASE WHEN a.PRODUCT_GROUP_ID = 25 AND a.own_product_flg = 1 THEN 1 ELSE 0 END) AS fatura_odemesi_flg,
