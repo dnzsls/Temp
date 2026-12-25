@@ -1,89 +1,24 @@
-CREATE TABLE BNS_KY_LISTE AS
+CREATE TABLE BNS_BA_KITLE AS
 SELECT kitle.data_date,
        kitle.party_id,
        kitle.profile_probability_1,
        tahmin_reason.call_reason_1,
-       tahmin_reason.call_reason_1_prfl_probability,
-
-       -- Alt kırılım: önce kart, sonra esnek hesap, kalanlar diğer
-       CASE
-         WHEN urun_sahipligi.kredi_karti_flg = 1
-           OR urun_sahipligi.banka_karti_flg = 1 THEN 'Kartı Yetki ve İşlem Sorunları'
-         WHEN urun_sahipligi.esnek_hesap_flg = 1 THEN 'Esnek Hesap ve Diğer İşlemler'
-         ELSE                                         'Diğer'
-       END AS call_reason_1_detail,
-
-       -- Mesaj tipi: kredi kartlarının internet alışverişi yetkisi
-       CASE
-         WHEN kart_yetki.yurtici_kapali  > 0 THEN 'İnternet alışverişi kapalı'
-         WHEN kart_yetki.yurtdisi_kapali > 0 THEN 'Yurt dışı alışveriş kapalı'
-         WHEN kart_yetki.kart_sayisi     > 0 THEN 'Yetkiler açık'
-         ELSE                                     'Kredi kartı yok'
-       END AS yetki_durumu,
-
-       kart_yetki.kart_sayisi,
-       kart_yetki.yetki_logu_olan,
-       kart_yetki.yurtici_kapali,
-       kart_yetki.yurtdisi_kapali,
-       kart_yetki.son_yetki_degisikligi,
-       urun_sahipligi.kredi_karti_flg,
-       urun_sahipligi.banka_karti_flg,
-       urun_sahipligi.esnek_hesap_flg
-
+       tahmin_reason.call_reason_1_prfl_probability
 FROM (
-      -- Kitle: arama modeli "arar" dediği kişiler, test haftaları
       SELECT *
       FROM DM_CAD.OUT_MIM_CALL_ESTIMATION_MODEL
       WHERE ADJUSTED_MODEL_SCORE = 1
         AND data_date IN (SELECT SKOR_TARIHI FROM BNS_BOT_TARIH)
      ) kitle
-
-LEFT JOIN (
-      -- Neden modeli: ilk 3 neden
+INNER JOIN (
       SELECT *
       FROM DM_CAD.OUT_MIM_CALL_REASON_ADJ_MODEL
-      WHERE data_date IN (SELECT SKOR_TARIHI FROM BNS_BOT_TARIH)
-     ) tahmin_reason ON kitle.PARTY_ID = tahmin_reason.PARTY_ID AND kitle.data_date = tahmin_reason.data_date
+      WHERE call_reason_1 = 'Borç ödeme işlemleri'
+        AND data_date IN (SELECT SKOR_TARIHI FROM BNS_BOT_TARIH)
+     ) tahmin_reason ON kitle.PARTY_ID = tahmin_reason.PARTY_ID AND kitle.data_date = tahmin_reason.data_date;
 
-LEFT JOIN (
-      -- Ürün sahipliği: kredi kartı, banka kartı, esnek hesap
-      SELECT a.data_date,
-             a.party_id,
-             MAX(CASE WHEN a.PRODUCT_GROUP_ID = 39 AND a.own_product_flg = 1 THEN 1 ELSE 0 END) AS kredi_karti_flg,
-             MAX(CASE WHEN a.PRODUCT_GROUP_ID = -1 AND a.own_product_flg = 1 THEN 1 ELSE 0 END) AS banka_karti_flg,  -- -1 yerine banka kartı ID'si
-             MAX(CASE WHEN a.PRODUCT_GROUP_ID = 21 AND a.own_product_flg = 1 THEN 1 ELSE 0 END) AS esnek_hesap_flg
-      FROM DM.CNF_CUSTOMER_PRD_SUMMARY_DAILY a
-      WHERE a.data_date IN (SELECT SKOR_TARIHI FROM BNS_BOT_TARIH)
-      GROUP BY a.data_date, a.party_id
-     ) urun_sahipligi ON kitle.PARTY_ID = urun_sahipligi.PARTY_ID AND kitle.DATA_DATE = urun_sahipligi.DATA_DATE
-
-LEFT JOIN (
-      -- Kart yetki: Perşembe (skor günü) sonunda açık kredi kartları ve o anki internet alışverişi yetkileri
-      SELECT t.SKOR_TARIHI,
-             cc.MEDIA_OWNER_PARTY_ID AS PARTY_ID,
-             COUNT(*)                                                             AS KART_SAYISI,
-             COUNT(p.MEDIA_ID)                                                    AS YETKI_LOGU_OLAN,
-             SUM(CASE WHEN p.DOMESTIC_PERMISSION_FLG      = 0 THEN 1 ELSE 0 END)  AS YURTICI_KAPALI,
-             SUM(CASE WHEN p.INTERNATIONAL_PERMISSION_FLG = 0 THEN 1 ELSE 0 END)  AS YURTDISI_KAPALI,
-             MAX(p.PERMISSION_UPD_DATE)                                           AS SON_YETKI_DEGISIKLIGI
-      FROM BNS_BOT_TARIH t
-      INNER JOIN EDW.MED_CREDIT_CARD cc
-              ON cc.CARD_CLOSE_DATE >= t.SKOR_TARIHI + 1          -- Perşembe gün sonunda hâlâ açık kartlar
-      LEFT JOIN (
-            -- Her yetki kaydının geçerli olduğu aralık: bu değişiklik → bir sonraki değişiklik
-            SELECT MEDIA_ID,
-                   DOMESTIC_PERMISSION_FLG,
-                   INTERNATIONAL_PERMISSION_FLG,
-                   PERMISSION_UPD_DATE,
-                   NVL(LEAD(PERMISSION_UPD_DATE) OVER (PARTITION BY MEDIA_ID ORDER BY CREATE_DATE_TIME),
-                       TO_DATE('01019999 00:00:00','DDMMYYYY hh24:mi:ss')) AS SONRAKI_DEGISIKLIK
-            FROM EDW.MED_CARD_E_COMMERCE_PERM_LOG
-            WHERE SOURCE_SYSTEM_ID = 33
-           ) p
-             ON p.MEDIA_ID = cc.MEDIA_ID
-            AND p.PERMISSION_UPD_DATE <  t.SKOR_TARIHI + 1          -- Perşembe gün sonuna kadar yapılan değişiklikler
-            AND p.SONRAKI_DEGISIKLIK  >= t.SKOR_TARIHI + 1          -- Perşembe gün sonunda hâlâ geçerli olan kayıt
-      GROUP BY t.SKOR_TARIHI, cc.MEDIA_OWNER_PARTY_ID
-     ) kart_yetki ON kitle.PARTY_ID = kart_yetki.PARTY_ID AND kitle.DATA_DATE = kart_yetki.SKOR_TARIHI
-
-WHERE TRIM(tahmin_reason.call_reason_1) = 'Kart yetki talimatları';
+-- Kontrol: her tarihte kaç kişi var
+SELECT data_date, COUNT(*) AS KISI
+FROM BNS_BA_KITLE
+GROUP BY data_date
+ORDER BY data_date;
