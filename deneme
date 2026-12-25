@@ -1,37 +1,76 @@
-CREATE TABLE BNS_BA_EH AS
-SELECT y.SKOR_TARIHI,
-       y.PARTY_ID,
-       MAX(y.STATEMENT_DATE)     AS EH_EKSTRE_TARIHI,
-       MAX(y.LAST_PAYMENT_DATE)  AS EH_SON_ODEME,
-       SUM(y.TOT_DEBT_AMOUNT)    AS EH_BORC
-FROM (
-      SELECT k.data_date AS SKOR_TARIHI,
-             k.party_id  AS PARTY_ID,
-             s.STATEMENT_DATE,
-             s.LAST_PAYMENT_DATE,
-             s.TOT_DEBT_AMOUNT,
-             ROW_NUMBER() OVER (PARTITION BY k.data_date, s.CONTRACT_ID
-                                ORDER BY s.STATEMENT_DATE DESC) AS RN      -- hesabın son ekstresi
-      FROM BNS_BA_KITLE k
-      INNER JOIN EDW.CON_OVERDRAFT e
-              ON TO_NUMBER(e.PRIMARY_OWNER_PARTY_ID) = k.party_id          -- sadece kitledeki kişilerin hesapları
-      INNER JOIN EDW.CON_OVERDRAFT_STATEMENT s
-              ON s.CONTRACT_ID     = e.CONTRACT_ID
-             AND s.STATEMENT_DATE <= k.data_date
-             AND s.STATEMENT_DATE >  k.data_date - 40
-      WHERE s.STATEMENT_DATE >= (SELECT MIN(SKOR_TARIHI) - 40 FROM BNS_BOT_TARIH)   -- hız için
-        AND s.STATEMENT_DATE <= (SELECT MAX(SKOR_TARIHI)      FROM BNS_BOT_TARIH)
-     ) y
-WHERE y.RN = 1
-GROUP BY y.SKOR_TARIHI, y.PARTY_ID;
+CREATE TABLE BNS_BA_LISTE AS
+SELECT kitle.data_date,
+       kitle.party_id,
+       kitle.profile_probability_1,
+       kitle.call_reason_1,
+       kitle.call_reason_1_prfl_probability,
+       kk_statement.ekstre_tarihi,
+       kk_statement.son_odeme,
+       kk_statement.donem_borcu_tl,
+       kk_statement.onceki_borc,
+       kk_statement.faiz,
+       eh_statement.eh_son_odeme,
+       eh_statement.eh_borc,
+       urun_sahipligi.bik_flg,
+       urun_sahipligi.esnek_hesap_flg,
+       urun_sahipligi.fatura_odemesi_flg,
+       urun_sahipligi.kredi_karti_flg,
 
--- Kontrol: kaç kişinin EH ekstresi var, son ödemesi haftada olan, borç işareti
-SELECT SKOR_TARIHI,
-       COUNT(*) AS EH_EKSTRESI_OLAN,
-       SUM(CASE WHEN EH_SON_ODEME >= SKOR_TARIHI + 2 AND EH_SON_ODEME < SKOR_TARIHI + 9 THEN 1 ELSE 0 END) AS SON_ODEME_HAFTADA,
-       SUM(CASE WHEN EH_BORC < 0 THEN 1 ELSE 0 END) AS BORC_EKSI,
-       SUM(CASE WHEN EH_BORC = 0 THEN 1 ELSE 0 END) AS BORC_SIFIR,
-       SUM(CASE WHEN EH_BORC > 0 THEN 1 ELSE 0 END) AS BORC_ARTI
-FROM BNS_BA_EH
-GROUP BY SKOR_TARIHI
-ORDER BY SKOR_TARIHI;
+       CASE
+         -- KK: son ödeme bu hafta ve EH'den önce (ya da EH uygun değil)
+         WHEN kk_statement.son_odeme >= kitle.data_date + 2
+          AND kk_statement.son_odeme <  kitle.data_date + 9
+          AND kk_statement.faiz > 0
+          AND NOT (    NVL(eh_statement.eh_son_odeme, kitle.data_date) >= kitle.data_date + 2
+                   AND NVL(eh_statement.eh_son_odeme, kitle.data_date) <  kitle.data_date + 9
+                   AND NVL(eh_statement.eh_borc, 0) > 0
+                   AND NVL(eh_statement.eh_son_odeme, kitle.data_date) <  kk_statement.son_odeme)
+                                                    THEN 'Kredi Kartı Yapılandırma'
+
+         WHEN kk_statement.son_odeme >= kitle.data_date + 2
+          AND kk_statement.son_odeme <  kitle.data_date + 9
+          AND kk_statement.donem_borcu_tl >= 5000
+          AND NOT (    NVL(eh_statement.eh_son_odeme, kitle.data_date) >= kitle.data_date + 2
+                   AND NVL(eh_statement.eh_son_odeme, kitle.data_date) <  kitle.data_date + 9
+                   AND NVL(eh_statement.eh_borc, 0) > 0
+                   AND NVL(eh_statement.eh_son_odeme, kitle.data_date) <  kk_statement.son_odeme)
+                                                    THEN 'Kredi Kartı Borç Ödeme ve İşlemleri'
+
+         -- EH: son ödeme bu hafta, borcu artı (KK daha yakınsa yukarıda yakalandı)
+         WHEN eh_statement.eh_son_odeme >= kitle.data_date + 2
+          AND eh_statement.eh_son_odeme <  kitle.data_date + 9
+          AND eh_statement.eh_borc > 0              THEN 'Esnek Hesap Borç Ödeme'
+
+         -- Kredi: taksit tarihi yok, şimdilik sahiplik
+         WHEN urun_sahipligi.bik_flg = 1           THEN 'Bireysel Kredi Borç Ödeme'
+
+         ELSE                                           'Eşleşmedi'
+       END AS call_reason_1_detail
+
+FROM BNS_BA_KITLE kitle
+
+LEFT JOIN BNS_BA_KK kk_statement
+       ON kitle.party_id = kk_statement.party_id AND kitle.data_date = kk_statement.skor_tarihi
+
+LEFT JOIN BNS_BA_EH eh_statement
+       ON kitle.party_id = eh_statement.party_id AND kitle.data_date = eh_statement.skor_tarihi
+
+LEFT JOIN (
+      SELECT a.data_date,
+             a.party_id,
+             MAX(CASE WHEN a.PRODUCT_GROUP_ID = 4  AND a.own_product_flg = 1 THEN 1 ELSE 0 END) AS bik_flg,
+             MAX(CASE WHEN a.PRODUCT_GROUP_ID = 21 AND a.own_product_flg = 1 THEN 1 ELSE 0 END) AS esnek_hesap_flg,
+             MAX(CASE WHEN a.PRODUCT_GROUP_ID = 25 AND a.own_product_flg = 1 THEN 1 ELSE 0 END) AS fatura_odemesi_flg,
+             MAX(CASE WHEN a.PRODUCT_GROUP_ID = 39 AND a.own_product_flg = 1 THEN 1 ELSE 0 END) AS kredi_karti_flg
+      FROM DM.CNF_CUSTOMER_PRD_SUMMARY_DAILY a
+      INNER JOIN BNS_BA_KITLE k
+              ON a.party_id = k.party_id AND a.data_date = k.data_date      -- sadece kitle
+      GROUP BY a.data_date, a.party_id
+     ) urun_sahipligi
+       ON kitle.party_id = urun_sahipligi.party_id AND kitle.data_date = urun_sahipligi.data_date;
+
+-- Dağılım
+SELECT data_date, call_reason_1_detail, COUNT(*) AS KISI
+FROM BNS_BA_LISTE
+GROUP BY data_date, call_reason_1_detail
+ORDER BY data_date, KISI DESC;
