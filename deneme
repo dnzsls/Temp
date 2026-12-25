@@ -1,6 +1,9 @@
 SELECT data_date,
        CASE
          WHEN call_reason_1_detail IN ('Bireysel Kredi Borç Ödeme', 'Eşleşmedi')
+          AND faiz > 0
+              THEN 'KK Yapılandırma (son ödeme haftada değil)'
+         WHEN call_reason_1_detail IN ('Bireysel Kredi Borç Ödeme', 'Eşleşmedi')
           AND donem_borcu_tl > 0
               THEN 'KK Borç Ödeme (son ödeme haftada değil)'
          ELSE call_reason_1_detail
@@ -9,6 +12,9 @@ SELECT data_date,
 FROM BNS_BA_LISTE
 GROUP BY data_date,
          CASE
+           WHEN call_reason_1_detail IN ('Bireysel Kredi Borç Ödeme', 'Eşleşmedi')
+            AND faiz > 0
+                THEN 'KK Yapılandırma (son ödeme haftada değil)'
            WHEN call_reason_1_detail IN ('Bireysel Kredi Borç Ödeme', 'Eşleşmedi')
             AND donem_borcu_tl > 0
                 THEN 'KK Borç Ödeme (son ödeme haftada değil)'
