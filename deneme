@@ -1,24 +1,38 @@
-CREATE TABLE BNS_BA_KITLE AS
-SELECT kitle.data_date,
-       kitle.party_id,
-       kitle.profile_probability_1,
-       tahmin_reason.call_reason_1,
-       tahmin_reason.call_reason_1_prfl_probability
+CREATE TABLE BNS_BA_KK AS
+SELECT y.SKOR_TARIHI,
+       y.PARTY_ID,
+       MAX(y.STATEMENT_DATE)            AS EKSTRE_TARIHI,
+       MAX(y.DUE_DATE)                  AS SON_ODEME,
+       SUM(y.CURR_TERM_DEBT_AMOUNT_TL)  AS DONEM_BORCU_TL,
+       SUM(y.PREV_TERM_DEBT_AMOUNT)     AS ONCEKI_BORC,
+       SUM(y.INTEREST_DUE_AMOUNT)       AS FAIZ
 FROM (
-      SELECT *
-      FROM DM_CAD.OUT_MIM_CALL_ESTIMATION_MODEL
-      WHERE ADJUSTED_MODEL_SCORE = 1
-        AND data_date IN (SELECT SKOR_TARIHI FROM BNS_BOT_TARIH)
-     ) kitle
-INNER JOIN (
-      SELECT *
-      FROM DM_CAD.OUT_MIM_CALL_REASON_ADJ_MODEL
-      WHERE call_reason_1 = 'Borç ödeme işlemleri'
-        AND data_date IN (SELECT SKOR_TARIHI FROM BNS_BOT_TARIH)
-     ) tahmin_reason ON kitle.PARTY_ID = tahmin_reason.PARTY_ID AND kitle.data_date = tahmin_reason.data_date;
+      SELECT k.data_date AS SKOR_TARIHI,
+             k.party_id  AS PARTY_ID,
+             x.STATEMENT_DATE,
+             x.DUE_DATE,
+             x.CURR_TERM_DEBT_AMOUNT_TL,
+             x.PREV_TERM_DEBT_AMOUNT,
+             x.INTEREST_DUE_AMOUNT,
+             ROW_NUMBER() OVER (PARTITION BY k.data_date, x.CONTRACT_ID
+                                ORDER BY x.STATEMENT_DATE DESC) AS RN      -- kartın son ekstresi
+      FROM BNS_BA_KITLE k
+      INNER JOIN EDW.CON_CREDIT_CARD b
+              ON TO_NUMBER(b.PRIMARY_OWNER_PARTY_ID) = k.party_id          -- sadece kitledeki kişilerin kartları
+      INNER JOIN EDW.CON_CC_STATEMENT x
+              ON x.CONTRACT_ID     = b.CONTRACT_ID
+             AND x.STATEMENT_DATE <= k.data_date                           -- skor gününe kadar kesilmiş
+             AND x.STATEMENT_DATE >  k.data_date - 40                      -- son 40 gün
+      WHERE x.STATEMENT_DATE >= (SELECT MIN(SKOR_TARIHI) - 40 FROM BNS_BOT_TARIH)   -- hız için
+        AND x.STATEMENT_DATE <= (SELECT MAX(SKOR_TARIHI)      FROM BNS_BOT_TARIH)
+     ) y
+WHERE y.RN = 1
+GROUP BY y.SKOR_TARIHI, y.PARTY_ID;
 
--- Kontrol: her tarihte kaç kişi var
-SELECT data_date, COUNT(*) AS KISI
-FROM BNS_BA_KITLE
-GROUP BY data_date
-ORDER BY data_date;
+-- Kontrol: kaç kişinin ekstresi var, kaçının son ödemesi model haftasında
+SELECT SKOR_TARIHI,
+       COUNT(*) AS EKSTRESI_OLAN,
+       SUM(CASE WHEN SON_ODEME >= SKOR_TARIHI + 2 AND SON_ODEME < SKOR_TARIHI + 9 THEN 1 ELSE 0 END) AS SON_ODEME_HAFTADA
+FROM BNS_BA_KK
+GROUP BY SKOR_TARIHI
+ORDER BY SKOR_TARIHI;
