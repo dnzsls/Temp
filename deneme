@@ -1,38 +1,37 @@
-CREATE TABLE BNS_BA_KK AS
+CREATE TABLE BNS_BA_EH AS
 SELECT y.SKOR_TARIHI,
        y.PARTY_ID,
-       MAX(y.STATEMENT_DATE)            AS EKSTRE_TARIHI,
-       MAX(y.DUE_DATE)                  AS SON_ODEME,
-       SUM(y.CURR_TERM_DEBT_AMOUNT_TL)  AS DONEM_BORCU_TL,
-       SUM(y.PREV_TERM_DEBT_AMOUNT)     AS ONCEKI_BORC,
-       SUM(y.INTEREST_DUE_AMOUNT)       AS FAIZ
+       MAX(y.STATEMENT_DATE)     AS EH_EKSTRE_TARIHI,
+       MAX(y.LAST_PAYMENT_DATE)  AS EH_SON_ODEME,
+       SUM(y.TOT_DEBT_AMOUNT)    AS EH_BORC
 FROM (
       SELECT k.data_date AS SKOR_TARIHI,
              k.party_id  AS PARTY_ID,
-             x.STATEMENT_DATE,
-             x.DUE_DATE,
-             x.CURR_TERM_DEBT_AMOUNT_TL,
-             x.PREV_TERM_DEBT_AMOUNT,
-             x.INTEREST_DUE_AMOUNT,
-             ROW_NUMBER() OVER (PARTITION BY k.data_date, x.CONTRACT_ID
-                                ORDER BY x.STATEMENT_DATE DESC) AS RN      -- kartın son ekstresi
+             s.STATEMENT_DATE,
+             s.LAST_PAYMENT_DATE,
+             s.TOT_DEBT_AMOUNT,
+             ROW_NUMBER() OVER (PARTITION BY k.data_date, s.CONTRACT_ID
+                                ORDER BY s.STATEMENT_DATE DESC) AS RN      -- hesabın son ekstresi
       FROM BNS_BA_KITLE k
-      INNER JOIN EDW.CON_CREDIT_CARD b
-              ON TO_NUMBER(b.PRIMARY_OWNER_PARTY_ID) = k.party_id          -- sadece kitledeki kişilerin kartları
-      INNER JOIN EDW.CON_CC_STATEMENT x
-              ON x.CONTRACT_ID     = b.CONTRACT_ID
-             AND x.STATEMENT_DATE <= k.data_date                           -- skor gününe kadar kesilmiş
-             AND x.STATEMENT_DATE >  k.data_date - 40                      -- son 40 gün
-      WHERE x.STATEMENT_DATE >= (SELECT MIN(SKOR_TARIHI) - 40 FROM BNS_BOT_TARIH)   -- hız için
-        AND x.STATEMENT_DATE <= (SELECT MAX(SKOR_TARIHI)      FROM BNS_BOT_TARIH)
+      INNER JOIN EDW.CON_OVERDRAFT e
+              ON TO_NUMBER(e.PRIMARY_OWNER_PARTY_ID) = k.party_id          -- sadece kitledeki kişilerin hesapları
+      INNER JOIN EDW.CON_OVERDRAFT_STATEMENT s
+              ON s.CONTRACT_ID     = e.CONTRACT_ID
+             AND s.STATEMENT_DATE <= k.data_date
+             AND s.STATEMENT_DATE >  k.data_date - 40
+      WHERE s.STATEMENT_DATE >= (SELECT MIN(SKOR_TARIHI) - 40 FROM BNS_BOT_TARIH)   -- hız için
+        AND s.STATEMENT_DATE <= (SELECT MAX(SKOR_TARIHI)      FROM BNS_BOT_TARIH)
      ) y
 WHERE y.RN = 1
 GROUP BY y.SKOR_TARIHI, y.PARTY_ID;
 
--- Kontrol: kaç kişinin ekstresi var, kaçının son ödemesi model haftasında
+-- Kontrol: kaç kişinin EH ekstresi var, son ödemesi haftada olan, borç işareti
 SELECT SKOR_TARIHI,
-       COUNT(*) AS EKSTRESI_OLAN,
-       SUM(CASE WHEN SON_ODEME >= SKOR_TARIHI + 2 AND SON_ODEME < SKOR_TARIHI + 9 THEN 1 ELSE 0 END) AS SON_ODEME_HAFTADA
-FROM BNS_BA_KK
+       COUNT(*) AS EH_EKSTRESI_OLAN,
+       SUM(CASE WHEN EH_SON_ODEME >= SKOR_TARIHI + 2 AND EH_SON_ODEME < SKOR_TARIHI + 9 THEN 1 ELSE 0 END) AS SON_ODEME_HAFTADA,
+       SUM(CASE WHEN EH_BORC < 0 THEN 1 ELSE 0 END) AS BORC_EKSI,
+       SUM(CASE WHEN EH_BORC = 0 THEN 1 ELSE 0 END) AS BORC_SIFIR,
+       SUM(CASE WHEN EH_BORC > 0 THEN 1 ELSE 0 END) AS BORC_ARTI
+FROM BNS_BA_EH
 GROUP BY SKOR_TARIHI
 ORDER BY SKOR_TARIHI;
