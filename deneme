@@ -1,21 +1,63 @@
-SELECT data_date,
+DROP TABLE BNS_KY_LISTE;
+
+CREATE TABLE BNS_KY_LISTE AS
+SELECT kitle.data_date,
+       kitle.party_id,
+       kitle.profile_probability_1,
+       kitle.call_reason_1,
+       kitle.call_reason_1_prfl_probability,
+
+       -- Alt kırılım: önce esnek hesap, sonra kart, kalanlar diğer
        CASE
-         WHEN esnek_hesap_flg = 1 THEN 'Esnek Hesap ve Diğer İşlemler'
-         WHEN kredi_karti_flg = 1
-           OR banka_karti_flg = 1
-           OR kart_sayisi > 0     THEN 'Kartı Yetki ve İşlem Sorunları'
-         ELSE                          'Diğer'
-       END AS ALT_KIRILIM_YENI,
-       YETKI_DURUMU,
-       COUNT(*) AS KISI
+         WHEN urun_sahipligi.esnek_hesap_flg = 1 THEN 'Esnek Hesap ve Diğer İşlemler'
+         WHEN urun_sahipligi.kredi_karti_flg = 1
+           OR urun_sahipligi.banka_karti_flg = 1
+           OR kart_yetki.kart_sayisi > 0         THEN 'Kartı Yetki ve İşlem Sorunları'
+         ELSE                                          'Diğer'
+       END AS ALT_KIRILIM,
+
+       -- Mesaj tipi: kredi kartlarının internet alışverişi yetkisi (skor günü sonu)
+       CASE
+         WHEN kart_yetki.yurtici_kapali > 0
+           OR kart_yetki.yurtdisi_kapali > 0    THEN 'İnternet alışverişi kapalı'
+         WHEN kart_yetki.yetki_logu_olan > 0    THEN 'Yetkiler açık'
+         WHEN kart_yetki.kart_sayisi > 0        THEN 'Yetki logu yok'
+         ELSE                                        'Kredi kartı yok'
+       END AS YETKI_DURUMU,
+
+       kart_yetki.kart_sayisi,
+       kart_yetki.yetki_logu_olan,
+       kart_yetki.yurtici_kapali,
+       kart_yetki.yurtdisi_kapali,
+       kart_yetki.son_yetki_degisikligi,
+       urun_sahipligi.kredi_karti_flg,
+       urun_sahipligi.banka_karti_flg,
+       urun_sahipligi.esnek_hesap_flg,
+       urun_sahipligi.paket_flg
+
+FROM BNS_KY_KITLE kitle
+
+LEFT JOIN BNS_KY_YETKI kart_yetki
+       ON kitle.party_id = kart_yetki.party_id AND kitle.data_date = kart_yetki.skor_tarihi
+
+LEFT JOIN (
+      -- Ürün sahipliği: müşteri özet tablosu (şube satırları kişi başına tek satıra indirilir)
+      SELECT a.data_date,
+             a.party_id,
+             MAX(CASE WHEN a.NOF_OPEN_CC              > 0 THEN 1 ELSE 0 END) AS kredi_karti_flg,
+             MAX(CASE WHEN a.NOF_OPEN_DEBIT_CARD      > 0 THEN 1 ELSE 0 END) AS banka_karti_flg,
+             MAX(CASE WHEN a.NOF_OPEN_OVERDRAFT       > 0 THEN 1 ELSE 0 END) AS esnek_hesap_flg,
+             MAX(CASE WHEN a.NOF_OPEN_BANKING_PACKAGE > 0 THEN 1 ELSE 0 END) AS paket_flg
+      FROM DM.CNF_CUSTOMER_SUMMARY_DAILY a
+      INNER JOIN BNS_KY_KITLE k
+              ON a.party_id = k.party_id AND a.data_date = k.data_date      -- sadece kitle
+      GROUP BY a.data_date, a.party_id
+     ) urun_sahipligi
+       ON kitle.party_id = urun_sahipligi.party_id AND kitle.data_date = urun_sahipligi.data_date;
+
+
+/* Kontrol */
+SELECT data_date, ALT_KIRILIM, YETKI_DURUMU, COUNT(*) AS KISI
 FROM BNS_KY_LISTE
-GROUP BY data_date,
-         CASE
-           WHEN esnek_hesap_flg = 1 THEN 'Esnek Hesap ve Diğer İşlemler'
-           WHEN kredi_karti_flg = 1
-             OR banka_karti_flg = 1
-             OR kart_sayisi > 0     THEN 'Kartı Yetki ve İşlem Sorunları'
-           ELSE                          'Diğer'
-         END,
-         YETKI_DURUMU
-ORDER BY data_date, ALT_KIRILIM_YENI, KISI DESC;
+GROUP BY data_date, ALT_KIRILIM, YETKI_DURUMU
+ORDER BY data_date, ALT_KIRILIM, KISI DESC;
