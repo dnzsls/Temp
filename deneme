@@ -1,11 +1,22 @@
-SELECT data_date,
-       COUNT(*)                                                AS OTOMATIK_GRUBU,
-       SUM(CASE WHEN otomatik_odeme   > 0 THEN 1 ELSE 0 END)  AS OTOMATIK_ODEME_TALIMATI,
-       SUM(CASE WHEN fatura_talimat   > 0 THEN 1 ELSE 0 END)  AS FATURA_TALIMATI,
-       SUM(CASE WHEN kk_odeme_talimat > 0 THEN 1 ELSE 0 END)  AS KK_ODEME_TALIMATI,
-       SUM(CASE WHEN otomatik_odeme > 0 AND fatura_talimat = 0 AND kk_odeme_talimat = 0
-                THEN 1 ELSE 0 END)                             AS SADECE_OTOMATIK_ODEME
-FROM BNS_PT_LISTE
-WHERE ALT_KIRILIM = 'Otomatik Ödeme Yönetimi'
-GROUP BY data_date
-ORDER BY data_date;
+SELECT k.data_date,
+       COUNT(*)                                               AS KISI,
+       SUM(CASE WHEN o.duzenli_odeme_aktif > 0 THEN 1 ELSE 0 END) AS DUZENLI_ODEME_AKTIF,
+       SUM(CASE WHEN o.fatura_talimat_aktif > 0 THEN 1 ELSE 0 END) AS FATURA_TALIMAT_AKTIF,
+       SUM(CASE WHEN o.kk_talimat_aktif     > 0 THEN 1 ELSE 0 END) AS KK_TALIMAT_AKTIF,
+       SUM(CASE WHEN o.hgs_aktif            > 0 THEN 1 ELSE 0 END) AS HGS_AKTIF
+FROM BNS_PT_KITLE k
+LEFT JOIN (
+      SELECT a.data_date,
+             a.party_id,
+             MAX(GREATEST(NVL(a.NOF_ACTIVE_REGULAR_PMNT_ORD_HB, 0), 0)) AS duzenli_odeme_aktif,   -- son 3 ay düzenli ödeme talimatı çalışmış
+             MAX(GREATEST(NVL(a.NOF_ACTIVE_BILL_ORDER_HB, 0), 0))       AS fatura_talimat_aktif,  -- son 3 ay fatura talimatı çalışmış
+             MAX(GREATEST(NVL(a.NOF_ACTIVE_CC_ORDER_HB, 0), 0))         AS kk_talimat_aktif,      -- son 3 ay KK talimatı çalışmış
+             MAX(GREATEST(NVL(a.NOF_ACTIVE_HGS_ORDER_HB, 0), 0))        AS hgs_aktif              -- son 3 ay HGS yüklemesi olmuş
+      FROM DM.CNF_CUSTOMER_SUMMARY_DAILY a
+      INNER JOIN BNS_PT_KITLE k2
+              ON a.party_id = k2.party_id AND a.data_date = k2.data_date
+      GROUP BY a.data_date, a.party_id
+     ) o
+       ON k.party_id = o.party_id AND k.data_date = o.data_date
+GROUP BY k.data_date
+ORDER BY k.data_date;
