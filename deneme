@@ -1,76 +1,17 @@
-CREATE TABLE BNS_BA_LISTE AS
-SELECT kitle.data_date,
-       kitle.party_id,
-       kitle.profile_probability_1,
-       kitle.call_reason_1,
-       kitle.call_reason_1_prfl_probability,
-       kk_statement.ekstre_tarihi,
-       kk_statement.son_odeme,
-       kk_statement.donem_borcu_tl,
-       kk_statement.onceki_borc,
-       kk_statement.faiz,
-       eh_statement.eh_son_odeme,
-       eh_statement.eh_borc,
-       urun_sahipligi.bik_flg,
-       urun_sahipligi.esnek_hesap_flg,
-       urun_sahipligi.fatura_odemesi_flg,
-       urun_sahipligi.kredi_karti_flg,
-
+SELECT data_date,
        CASE
-         -- KK: son ödeme bu hafta ve EH'den önce (ya da EH uygun değil)
-         WHEN kk_statement.son_odeme >= kitle.data_date + 2
-          AND kk_statement.son_odeme <  kitle.data_date + 9
-          AND kk_statement.faiz > 0
-          AND NOT (    NVL(eh_statement.eh_son_odeme, kitle.data_date) >= kitle.data_date + 2
-                   AND NVL(eh_statement.eh_son_odeme, kitle.data_date) <  kitle.data_date + 9
-                   AND NVL(eh_statement.eh_borc, 0) > 0
-                   AND NVL(eh_statement.eh_son_odeme, kitle.data_date) <  kk_statement.son_odeme)
-                                                    THEN 'Kredi Kartı Yapılandırma'
-
-         WHEN kk_statement.son_odeme >= kitle.data_date + 2
-          AND kk_statement.son_odeme <  kitle.data_date + 9
-          AND kk_statement.donem_borcu_tl >= 5000
-          AND NOT (    NVL(eh_statement.eh_son_odeme, kitle.data_date) >= kitle.data_date + 2
-                   AND NVL(eh_statement.eh_son_odeme, kitle.data_date) <  kitle.data_date + 9
-                   AND NVL(eh_statement.eh_borc, 0) > 0
-                   AND NVL(eh_statement.eh_son_odeme, kitle.data_date) <  kk_statement.son_odeme)
-                                                    THEN 'Kredi Kartı Borç Ödeme ve İşlemleri'
-
-         -- EH: son ödeme bu hafta, borcu artı (KK daha yakınsa yukarıda yakalandı)
-         WHEN eh_statement.eh_son_odeme >= kitle.data_date + 2
-          AND eh_statement.eh_son_odeme <  kitle.data_date + 9
-          AND eh_statement.eh_borc > 0              THEN 'Esnek Hesap Borç Ödeme'
-
-         -- Kredi: taksit tarihi yok, şimdilik sahiplik
-         WHEN urun_sahipligi.bik_flg = 1           THEN 'Bireysel Kredi Borç Ödeme'
-
-         ELSE                                           'Eşleşmedi'
-       END AS call_reason_1_detail
-
-FROM BNS_BA_KITLE kitle
-
-LEFT JOIN BNS_BA_KK kk_statement
-       ON kitle.party_id = kk_statement.party_id AND kitle.data_date = kk_statement.skor_tarihi
-
-LEFT JOIN BNS_BA_EH eh_statement
-       ON kitle.party_id = eh_statement.party_id AND kitle.data_date = eh_statement.skor_tarihi
-
-LEFT JOIN (
-      SELECT a.data_date,
-             a.party_id,
-             MAX(CASE WHEN a.PRODUCT_GROUP_ID = 4  AND a.own_product_flg = 1 THEN 1 ELSE 0 END) AS bik_flg,
-             MAX(CASE WHEN a.PRODUCT_GROUP_ID = 21 AND a.own_product_flg = 1 THEN 1 ELSE 0 END) AS esnek_hesap_flg,
-             MAX(CASE WHEN a.PRODUCT_GROUP_ID = 25 AND a.own_product_flg = 1 THEN 1 ELSE 0 END) AS fatura_odemesi_flg,
-             MAX(CASE WHEN a.PRODUCT_GROUP_ID = 39 AND a.own_product_flg = 1 THEN 1 ELSE 0 END) AS kredi_karti_flg
-      FROM DM.CNF_CUSTOMER_PRD_SUMMARY_DAILY a
-      INNER JOIN BNS_BA_KITLE k
-              ON a.party_id = k.party_id AND a.data_date = k.data_date      -- sadece kitle
-      GROUP BY a.data_date, a.party_id
-     ) urun_sahipligi
-       ON kitle.party_id = urun_sahipligi.party_id AND kitle.data_date = urun_sahipligi.data_date;
-
--- Dağılım
-SELECT data_date, call_reason_1_detail, COUNT(*) AS KISI
+         WHEN call_reason_1_detail IN ('Bireysel Kredi Borç Ödeme', 'Eşleşmedi')
+          AND donem_borcu_tl > 0
+              THEN 'KK Borç Ödeme (son ödeme haftada değil)'
+         ELSE call_reason_1_detail
+       END AS yeni_detay,
+       COUNT(*) AS KISI
 FROM BNS_BA_LISTE
-GROUP BY data_date, call_reason_1_detail
+GROUP BY data_date,
+         CASE
+           WHEN call_reason_1_detail IN ('Bireysel Kredi Borç Ödeme', 'Eşleşmedi')
+            AND donem_borcu_tl > 0
+                THEN 'KK Borç Ödeme (son ödeme haftada değil)'
+           ELSE call_reason_1_detail
+         END
 ORDER BY data_date, KISI DESC;
