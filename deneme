@@ -1,9 +1,5 @@
-/* Yeniden koşarken önce eski tabloları sil:
-DROP TABLE BNS_KY_KITLE; DROP TABLE BNS_KY_KART; DROP TABLE BNS_KY_YETKI; DROP TABLE BNS_KY_LISTE;
-*/
-
-/* ===== 1) Kitle: arama modeli "arar" + neden modeli 1. sırada kart yetki ===== */
-CREATE TABLE BNS_KY_KITLE AS
+/* ===== 1) Kitle: arama modeli "arar" + neden modeli 1. sırada para transferi ===== */
+CREATE TABLE BNS_PT_KITLE AS
 SELECT kitle.data_date,
        kitle.party_id,
        kitle.profile_probability_1,
@@ -18,108 +14,57 @@ FROM (
 INNER JOIN (
       SELECT *
       FROM DM_CAD.OUT_MIM_CALL_REASON_ADJ_MODEL
-      WHERE TRIM(call_reason_1) = 'Kart yetki talimatları'
+      WHERE TRIM(call_reason_1) = 'Para transferleri ve ödeme işlemleri'
         AND data_date IN (SELECT SKOR_TARIHI FROM BNS_BOT_TARIH)
      ) tahmin_reason ON kitle.PARTY_ID = tahmin_reason.PARTY_ID AND kitle.data_date = tahmin_reason.data_date;
 
 
-/* ===== 2) Kitledeki kişilerin skor günü sonunda açık kredi kartları ===== */
-CREATE TABLE BNS_KY_KART AS
-SELECT DISTINCT
-       k.data_date AS SKOR_TARIHI,
-       k.party_id  AS PARTY_ID,
-       cc.MEDIA_ID
-FROM BNS_KY_KITLE k
-INNER JOIN EDW.MED_CREDIT_CARD cc
-        ON TO_NUMBER(cc.MEDIA_OWNER_PARTY_ID) = k.party_id
-       AND NVL(cc.CARD_CLOSE_DATE, TO_DATE('31129999 00:00:00','DDMMYYYY hh24:mi:ss'))
-           >= k.data_date + 1;                                             -- Perşembe gün sonunda hâlâ açık
-
-
-/* ===== 3) Kartların skor günü sonundaki internet alışverişi yetkisi ===== */
-CREATE TABLE BNS_KY_YETKI AS
-SELECT k.SKOR_TARIHI,
-       k.PARTY_ID,
-       COUNT(*)                                                             AS KART_SAYISI,
-       COUNT(p.MEDIA_ID)                                                    AS YETKI_LOGU_OLAN,
-       SUM(CASE WHEN p.DOMESTIC_PERMISSION_FLG      = 0 THEN 1 ELSE 0 END)  AS YURTICI_KAPALI,
-       SUM(CASE WHEN p.INTERNATIONAL_PERMISSION_FLG = 0 THEN 1 ELSE 0 END)  AS YURTDISI_KAPALI,
-       MAX(p.PERMISSION_UPD_DATE)                                           AS SON_YETKI_DEGISIKLIGI
-FROM BNS_KY_KART k
-LEFT JOIN (
-      -- Her yetki kaydının geçerli olduğu aralık: bu değişiklik → bir sonraki değişiklik
-      SELECT MEDIA_ID,
-             DOMESTIC_PERMISSION_FLG,
-             INTERNATIONAL_PERMISSION_FLG,
-             PERMISSION_UPD_DATE,
-             NVL(LEAD(PERMISSION_UPD_DATE) OVER (PARTITION BY MEDIA_ID ORDER BY CREATE_DATE_TIME),
-                 TO_DATE('31129999 00:00:00','DDMMYYYY hh24:mi:ss')) AS SONRAKI_DEGISIKLIK
-      FROM EDW.MED_CARD_E_COMMERCE_PERM_LOG
-      WHERE SOURCE_SYSTEM_ID = 33
-        AND MEDIA_ID IN (SELECT MEDIA_ID FROM BNS_KY_KART)                 -- sadece kitledeki kartlar
-     ) p
-       ON p.MEDIA_ID = k.MEDIA_ID
-      AND p.PERMISSION_UPD_DATE <  k.SKOR_TARIHI + 1
-      AND p.SONRAKI_DEGISIKLIK  >= k.SKOR_TARIHI + 1
-GROUP BY k.SKOR_TARIHI, k.PARTY_ID;
-
-
-/* ===== 4) Final liste ===== */
-CREATE TABLE BNS_KY_LISTE AS
+/* ===== 2) Final liste ===== */
+CREATE TABLE BNS_PT_LISTE AS
 SELECT kitle.data_date,
        kitle.party_id,
        kitle.profile_probability_1,
        kitle.call_reason_1,
        kitle.call_reason_1_prfl_probability,
 
-       -- Alt kırılım: esnek hesabı olan EH'ye, kalan herkes kart yetkiye
        CASE
-         WHEN urun_sahipligi.esnek_hesap_flg = 1 THEN 'Esnek Hesap ve Diğer İşlemler'
-         ELSE                                          'Kartı Yetki ve İşlem Sorunları'
+         WHEN ozet.hgs_talimat > 0                        THEN 'HGS İşlemleri'
+         WHEN ozet.otomatik_odeme > 0
+           OR ozet.fatura_talimat > 0
+           OR ozet.kk_odeme_talimat > 0                   THEN 'Otomatik Ödeme Yönetimi'
+         WHEN ozet.manuel_fatura > 0                      THEN 'Fatura Ödemeleri'
+         ELSE                                                  'Havale ve EFT/FAST Transfer İşlemleri'
        END AS ALT_KIRILIM,
 
-       -- Bilgi: kredi kartlarının internet alışverişi yetkisi (skor günü sonu)
-       CASE
-         WHEN kart_yetki.yurtici_kapali > 0
-           OR kart_yetki.yurtdisi_kapali > 0    THEN 'İnternet alışverişi kapalı'
-         WHEN kart_yetki.yetki_logu_olan > 0    THEN 'Yetkiler açık'
-         WHEN kart_yetki.kart_sayisi > 0        THEN 'Yetki logu yok'
-         ELSE                                        'Kredi kartı yok'
-       END AS YETKI_DURUMU,
+       ozet.hgs_talimat,
+       ozet.otomatik_odeme,
+       ozet.fatura_talimat,
+       ozet.kk_odeme_talimat,
+       ozet.manuel_fatura,
+       ozet.otomatik_fatura
 
-       kart_yetki.kart_sayisi,
-       kart_yetki.yetki_logu_olan,
-       kart_yetki.yurtici_kapali,
-       kart_yetki.yurtdisi_kapali,
-       kart_yetki.son_yetki_degisikligi,
-       urun_sahipligi.kredi_karti_flg,
-       urun_sahipligi.banka_karti_flg,
-       urun_sahipligi.esnek_hesap_flg,
-       urun_sahipligi.paket_flg
-
-FROM BNS_KY_KITLE kitle
-
-LEFT JOIN BNS_KY_YETKI kart_yetki
-       ON kitle.party_id = kart_yetki.party_id AND kitle.data_date = kart_yetki.skor_tarihi
+FROM BNS_PT_KITLE kitle
 
 LEFT JOIN (
-      -- Ürün sahipliği: müşteri özet tablosu (şube satırları kişi başına tek satıra indirilir)
+      -- Müşteri özet tablosu (şube satırları kişi başına tek satıra indirilir; -1 değerleri 0 sayılır)
       SELECT a.data_date,
              a.party_id,
-             MAX(CASE WHEN a.NOF_OPEN_CC              > 0 THEN 1 ELSE 0 END) AS kredi_karti_flg,
-             MAX(CASE WHEN a.NOF_OPEN_DEBIT_CARD      > 0 THEN 1 ELSE 0 END) AS banka_karti_flg,
-             MAX(CASE WHEN a.NOF_OPEN_OVERDRAFT       > 0 THEN 1 ELSE 0 END) AS esnek_hesap_flg,
-             MAX(CASE WHEN a.NOF_OPEN_BANKING_PACKAGE > 0 THEN 1 ELSE 0 END) AS paket_flg
+             MAX(GREATEST(NVL(a.NOF_OPEN_HGS_ORDER, 0), 0))           AS hgs_talimat,        -- açık HGS talimatı
+             MAX(GREATEST(NVL(a.NOF_PAYMENT_ORDER, 0), 0))            AS otomatik_odeme,     -- otomatik ödeme talimatı
+             MAX(GREATEST(NVL(a.NOF_INVOICE_PAYMENT_ORDER, 0), 0))    AS fatura_talimat,     -- fatura talimatı
+             MAX(GREATEST(NVL(a.NOF_OPEN_CC_WITH_PMNT_ORDER, 0), 0))  AS kk_odeme_talimat,   -- KK ödeme talimatı
+             MAX(GREATEST(NVL(a.NOF_MANUAL_PAID_BILL_HB, 0), 0))      AS manuel_fatura,      -- son 3 ay manuel ödenen fatura
+             MAX(GREATEST(NVL(a.NOF_AUTOMATIC_PAID_BILL_HB, 0), 0))   AS otomatik_fatura     -- son 3 ay otomatik ödenen fatura (bilgi)
       FROM DM.CNF_CUSTOMER_SUMMARY_DAILY a
-      INNER JOIN BNS_KY_KITLE k
+      INNER JOIN BNS_PT_KITLE k
               ON a.party_id = k.party_id AND a.data_date = k.data_date      -- sadece kitle
       GROUP BY a.data_date, a.party_id
-     ) urun_sahipligi
-       ON kitle.party_id = urun_sahipligi.party_id AND kitle.data_date = urun_sahipligi.data_date;
+     ) ozet
+       ON kitle.party_id = ozet.party_id AND kitle.data_date = ozet.data_date;
 
 
 /* Kontrol */
 SELECT data_date, ALT_KIRILIM, COUNT(*) AS KISI
-FROM BNS_KY_LISTE
+FROM BNS_PT_LISTE
 GROUP BY data_date, ALT_KIRILIM
 ORDER BY data_date, KISI DESC;
