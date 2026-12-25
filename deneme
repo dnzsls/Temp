@@ -1,23 +1,46 @@
-SELECT data_date,
+CREATE TABLE BNS_BA_LISTE_V2 AS
+SELECT x.*,
        CASE
-         WHEN call_reason_1_detail IN ('Bireysel Kredi Borç Ödeme', 'Eşleşmedi')
-          AND faiz > 0
-              THEN 'KK Yapılandırma (son ödeme haftada değil)'
-         WHEN call_reason_1_detail IN ('Bireysel Kredi Borç Ödeme', 'Eşleşmedi')
-          AND donem_borcu_tl > 0
-              THEN 'KK Borç Ödeme (son ödeme haftada değil)'
-         ELSE call_reason_1_detail
-       END AS yeni_detay,
-       COUNT(*) AS KISI
-FROM BNS_BA_LISTE
-GROUP BY data_date,
-         CASE
-           WHEN call_reason_1_detail IN ('Bireysel Kredi Borç Ödeme', 'Eşleşmedi')
-            AND faiz > 0
-                THEN 'KK Yapılandırma (son ödeme haftada değil)'
-           WHEN call_reason_1_detail IN ('Bireysel Kredi Borç Ödeme', 'Eşleşmedi')
-            AND donem_borcu_tl > 0
-                THEN 'KK Borç Ödeme (son ödeme haftada değil)'
-           ELSE call_reason_1_detail
-         END
-ORDER BY data_date, KISI DESC;
+         WHEN x.detay_ham IN ('Kredi Kartı Yapılandırma', 'KK Yapılandırma (son ödeme haftada değil)')
+              THEN 'Kredi Kartı Yapılandırma'
+         WHEN x.detay_ham IN ('Kredi Kartı Borç Ödeme ve İşlemleri', 'KK Borç Ödeme (son ödeme haftada değil)')
+              THEN 'Kredi Kartı Borç Ödeme ve İşlemleri'
+         ELSE x.detay_ham
+       END AS ALT_KIRILIM,
+       CASE
+         WHEN x.detay_ham IN ('Kredi Kartı Yapılandırma', 'Kredi Kartı Borç Ödeme ve İşlemleri', 'Esnek Hesap Borç Ödeme')
+              THEN 1 ELSE 0
+       END AS SON_ODEME_HAFTADA
+FROM (
+      SELECT l.*,
+             CASE
+               WHEN l.call_reason_1_detail IN ('Bireysel Kredi Borç Ödeme', 'Eşleşmedi')
+                AND l.faiz > 0
+                    THEN 'KK Yapılandırma (son ödeme haftada değil)'
+               WHEN l.call_reason_1_detail IN ('Bireysel Kredi Borç Ödeme', 'Eşleşmedi')
+                AND l.donem_borcu_tl > 0
+                    THEN 'KK Borç Ödeme (son ödeme haftada değil)'
+               ELSE l.call_reason_1_detail
+             END AS detay_ham
+      FROM BNS_BA_LISTE l
+     ) x;
+
+-- Kontrol
+SELECT data_date, ALT_KIRILIM, SON_ODEME_HAFTADA, COUNT(*) AS KISI
+FROM BNS_BA_LISTE_V2
+GROUP BY data_date, ALT_KIRILIM, SON_ODEME_HAFTADA
+ORDER BY data_date, ALT_KIRILIM, SON_ODEME_HAFTADA DESC;
+
+
+
+
+
+       CASE
+         WHEN x.detay_ham IN ('Kredi Kartı Yapılandırma', 'KK Yapılandırma (son ödeme haftada değil)')
+              THEN 'Kredi Kartı Yapılandırma'
+         WHEN x.detay_ham IN ('Kredi Kartı Borç Ödeme ve İşlemleri', 'KK Borç Ödeme (son ödeme haftada değil)')
+              THEN 'Kredi Kartı Borç Ödeme ve İşlemleri'
+         WHEN x.detay_ham = 'Eşleşmedi'
+              THEN 'Diğer'
+         ELSE x.detay_ham
+       END AS ALT_KIRILIM,
