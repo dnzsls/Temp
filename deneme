@@ -158,6 +158,87 @@ FROM (
 
 /* Kontrol: V2 ile aynı sayılar çıkmalı */
 SELECT data_date, ALT_KIRILIM, SON_ODEME_HAFTADA, COUNT(*) AS KISI
+
+
+
+
+/* ===== 4) Final liste: alt kırılım + push zamanı ===== */
+CREATE TABLE BNS_BA_LISTE AS
+SELECT b.*,
+
+       CASE
+         -- Son ödemesi bu hafta (KK, EH'den önce ya da aynı gün)
+         WHEN b.kk_haftada = 1 AND (b.eh_haftada = 0 OR b.eh_son_odeme >= b.son_odeme)
+          AND b.faiz > 0                       THEN 'Kredi Kartı Yapılandırma'
+         WHEN b.kk_haftada = 1 AND (b.eh_haftada = 0 OR b.eh_son_odeme >= b.son_odeme)
+          AND b.donem_borcu_tl >= 5000         THEN 'Kredi Kartı Borç Ödeme ve İşlemleri'
+         WHEN b.eh_haftada = 1                 THEN 'Esnek Hesap Borç Ödeme'
+         -- Son ödemesi bu hafta değil
+         WHEN b.faiz > 0                       THEN 'Kredi Kartı Yapılandırma'
+         WHEN b.donem_borcu_tl > 0             THEN 'Kredi Kartı Borç Ödeme ve İşlemleri'
+         WHEN b.bik_flg = 1                    THEN 'Bireysel Kredi Borç Ödeme'
+         ELSE                                       'Diğer'
+       END AS ALT_KIRILIM,
+
+       -- 1 = push son ödemeden 1 gün önce, 0 = zamanlamasız genel mesaj
+       CASE
+         WHEN b.kk_haftada = 1 AND (b.eh_haftada = 0 OR b.eh_son_odeme >= b.son_odeme)
+          AND (b.faiz > 0 OR b.donem_borcu_tl >= 5000) THEN 1
+         WHEN b.eh_haftada = 1                          THEN 1
+         ELSE 0
+       END AS SON_ODEME_HAFTADA
+
+FROM (
+      SELECT kitle.data_date,
+             kitle.party_id,
+             kitle.profile_probability_1,
+             kitle.call_reason_1,
+             kitle.call_reason_1_prfl_probability,
+             kk_statement.ekstre_tarihi,
+             kk_statement.son_odeme,
+             kk_statement.donem_borcu_tl,
+             kk_statement.onceki_borc,
+             kk_statement.faiz,
+             eh_statement.eh_son_odeme,
+             eh_statement.eh_borc,
+             urun_sahipligi.bik_flg,
+             urun_sahipligi.esnek_hesap_flg,
+             urun_sahipligi.fatura_odemesi_flg,
+             urun_sahipligi.kredi_karti_flg,
+             -- KK son ödemesi model haftasında mı
+             CASE WHEN kk_statement.son_odeme >= kitle.data_date + 2
+                   AND kk_statement.son_odeme <  kitle.data_date + 9 THEN 1 ELSE 0 END AS kk_haftada,
+             -- EH son ödemesi model haftasında, EH borcu var ve KART BORCU YOK
+             CASE WHEN eh_statement.eh_son_odeme >= kitle.data_date + 2
+                   AND eh_statement.eh_son_odeme <  kitle.data_date + 9
+                   AND eh_statement.eh_borc > 0
+                   AND NVL(kk_statement.donem_borcu_tl, 0) <= 0      THEN 1 ELSE 0 END AS eh_haftada
+      FROM BNS_BA_KITLE kitle
+      LEFT JOIN BNS_BA_KK kk_statement
+             ON kitle.party_id = kk_statement.party_id AND kitle.data_date = kk_statement.skor_tarihi
+      LEFT JOIN BNS_BA_EH eh_statement
+             ON kitle.party_id = eh_statement.party_id AND kitle.data_date = eh_statement.skor_tarihi
+      LEFT JOIN (
+            SELECT a.data_date,
+                   a.party_id,
+                   MAX(CASE WHEN a.PRODUCT_GROUP_ID = 4  AND a.own_product_flg = 1 THEN 1 ELSE 0 END) AS bik_flg,
+                   MAX(CASE WHEN a.PRODUCT_GROUP_ID = 21 AND a.own_product_flg = 1 THEN 1 ELSE 0 END) AS esnek_hesap_flg,
+                   MAX(CASE WHEN a.PRODUCT_GROUP_ID = 25 AND a.own_product_flg = 1 THEN 1 ELSE 0 END) AS fatura_odemesi_flg,
+                   MAX(CASE WHEN a.PRODUCT_GROUP_ID = 39 AND a.own_product_flg = 1 THEN 1 ELSE 0 END) AS kredi_karti_flg
+            FROM DM.CNF_CUSTOMER_PRD_SUMMARY_DAILY a
+            INNER JOIN BNS_BA_KITLE k
+                    ON a.party_id = k.party_id AND a.data_date = k.data_date
+            GROUP BY a.data_date, a.party_id
+           ) urun_sahipligi
+             ON kitle.party_id = urun_sahipligi.party_id AND kitle.data_date = urun_sahipligi.data_date
+     ) b;
+
+
+/* Kontrol */
+SELECT data_date, ALT_KIRILIM, SON_ODEME_HAFTADA, COUNT(*) AS KISI
+FROM BNS_BA_LISTE
+GROUP BY data_date, ALT_KIRILIM, SON_ODEME_HAFTADA
+ORDER BY data_date, ALT_KIRILIM, SON_ODEME_HAFTADA DESC;
 FROM BNS_BA_LISTE
 GROUP BY data_date, ALT_KIRILIM, SON_ODEME_HAFTADA
 ORDER BY data_date, ALT_KIRILIM, SON_ODEME_HAFTADA DESC;
