@@ -1,24 +1,18 @@
-CREATE TABLE BNS_KY_KITLE AS
-SELECT kitle.data_date,
-       kitle.party_id,
-       kitle.profile_probability_1,
-       tahmin_reason.call_reason_1,
-       tahmin_reason.call_reason_1_prfl_probability
-FROM (
-      SELECT *
-      FROM DM_CAD.OUT_MIM_CALL_ESTIMATION_MODEL
-      WHERE ADJUSTED_MODEL_SCORE = 1
-        AND data_date IN (SELECT SKOR_TARIHI FROM BNS_BOT_TARIH)
-     ) kitle
-INNER JOIN (
-      SELECT *
-      FROM DM_CAD.OUT_MIM_CALL_REASON_ADJ_MODEL
-      WHERE TRIM(call_reason_1) = 'Kart yetki talimatları'
-        AND data_date IN (SELECT SKOR_TARIHI FROM BNS_BOT_TARIH)
-     ) tahmin_reason ON kitle.PARTY_ID = tahmin_reason.PARTY_ID AND kitle.data_date = tahmin_reason.data_date;
+CREATE TABLE BNS_KY_KART AS
+SELECT DISTINCT
+       k.data_date AS SKOR_TARIHI,
+       k.party_id  AS PARTY_ID,
+       cc.MEDIA_ID
+FROM BNS_KY_KITLE k
+INNER JOIN EDW.MED_CREDIT_CARD cc
+        ON TO_NUMBER(cc.MEDIA_OWNER_PARTY_ID) = k.party_id                 -- sadece kitledeki kişilerin kartları
+       AND NVL(cc.CARD_CLOSE_DATE, TO_DATE('31129999 00:00:00','DDMMYYYY hh24:mi:ss'))
+           >= k.data_date + 1;                                             -- Perşembe gün sonunda hâlâ açık
 
--- Kontrol
-SELECT data_date, COUNT(*) AS KISI
-FROM BNS_KY_KITLE
-GROUP BY data_date
-ORDER BY data_date;
+-- Kontrol: kaç kişinin açık kartı var, toplam kart sayısı
+SELECT SKOR_TARIHI,
+       COUNT(DISTINCT PARTY_ID) AS KARTI_OLAN_KISI,
+       COUNT(*)                 AS KART_SAYISI
+FROM BNS_KY_KART
+GROUP BY SKOR_TARIHI
+ORDER BY SKOR_TARIHI;
