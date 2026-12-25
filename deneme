@@ -1,3 +1,31 @@
+       CASE
+         -- KK: son ödeme bu hafta ve EH'den önce (ya da EH uygun değil)
+         WHEN kk_statement.son_odeme >= kitle.data_date + 2
+          AND kk_statement.son_odeme <  kitle.data_date + 9
+          AND kk_statement.faiz > 0
+          AND NOT (    NVL(eh_statement.eh_son_odeme, kitle.data_date) >= kitle.data_date + 2
+                   AND NVL(eh_statement.eh_son_odeme, kitle.data_date) <  kitle.data_date + 9
+                   AND NVL(eh_statement.eh_borc, 0) > 0
+                   AND NVL(eh_statement.eh_son_odeme, kitle.data_date) <  kk_statement.son_odeme)
+                                                            THEN 'Kredi Kartı Yapılandırma'
+         WHEN kk_statement.son_odeme >= kitle.data_date + 2
+          AND kk_statement.son_odeme <  kitle.data_date + 9
+          AND kk_statement.donem_borcu_tl >= 5000
+          AND NOT (    NVL(eh_statement.eh_son_odeme, kitle.data_date) >= kitle.data_date + 2
+                   AND NVL(eh_statement.eh_son_odeme, kitle.data_date) <  kitle.data_date + 9
+                   AND NVL(eh_statement.eh_borc, 0) > 0
+                   AND NVL(eh_statement.eh_son_odeme, kitle.data_date) <  kk_statement.son_odeme)
+                                                            THEN 'Kredi Kartı Borç Ödeme ve İşlemleri'
+         -- EH: son ödeme bu hafta (KK daha yakınsa yukarıda yakalandı)
+         WHEN eh_statement.eh_son_odeme >= kitle.data_date + 2
+          AND eh_statement.eh_son_odeme <  kitle.data_date + 9
+          AND eh_statement.eh_borc > 0                      THEN 'Esnek Hesap Borç Ödeme'
+         -- Kredi: tarih bilgisi yok, en son
+         WHEN urun_sahipligi.bik_flg = 1                    THEN 'Bireysel Kredi Borç Ödeme'
+         ELSE                                                    'Eşleşmedi'
+       END AS call_reason_1_detail,
+
+
 CREATE TABLE BNS_BA_LISTE AS
 SELECT kitle.data_date,
        kitle.party_id,
