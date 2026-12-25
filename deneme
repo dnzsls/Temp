@@ -1,18 +1,36 @@
-CREATE TABLE BNS_KY_KART AS
-SELECT DISTINCT
-       k.data_date AS SKOR_TARIHI,
-       k.party_id  AS PARTY_ID,
-       cc.MEDIA_ID
-FROM BNS_KY_KITLE k
-INNER JOIN EDW.MED_CREDIT_CARD cc
-        ON TO_NUMBER(cc.MEDIA_OWNER_PARTY_ID) = k.party_id                 -- sadece kitledeki kişilerin kartları
-       AND NVL(cc.CARD_CLOSE_DATE, TO_DATE('31129999 00:00:00','DDMMYYYY hh24:mi:ss'))
-           >= k.data_date + 1;                                             -- Perşembe gün sonunda hâlâ açık
+CREATE TABLE BNS_KY_YETKI AS
+SELECT k.SKOR_TARIHI,
+       k.PARTY_ID,
+       COUNT(*)                                                             AS KART_SAYISI,
+       COUNT(p.MEDIA_ID)                                                    AS YETKI_LOGU_OLAN,
+       SUM(CASE WHEN p.DOMESTIC_PERMISSION_FLG      = 0 THEN 1 ELSE 0 END)  AS YURTICI_KAPALI,
+       SUM(CASE WHEN p.INTERNATIONAL_PERMISSION_FLG = 0 THEN 1 ELSE 0 END)  AS YURTDISI_KAPALI,
+       MAX(p.PERMISSION_UPD_DATE)                                           AS SON_YETKI_DEGISIKLIGI
+FROM BNS_KY_KART k
+LEFT JOIN (
+      -- Her yetki kaydının geçerli olduğu aralık: bu değişiklik → bir sonraki değişiklik
+      SELECT MEDIA_ID,
+             DOMESTIC_PERMISSION_FLG,
+             INTERNATIONAL_PERMISSION_FLG,
+             PERMISSION_UPD_DATE,
+             NVL(LEAD(PERMISSION_UPD_DATE) OVER (PARTITION BY MEDIA_ID ORDER BY CREATE_DATE_TIME),
+                 TO_DATE('31129999 00:00:00','DDMMYYYY hh24:mi:ss')) AS SONRAKI_DEGISIKLIK
+      FROM EDW.MED_CARD_E_COMMERCE_PERM_LOG
+      WHERE SOURCE_SYSTEM_ID = 33
+        AND MEDIA_ID IN (SELECT MEDIA_ID FROM BNS_KY_KART)                 -- sadece kitledeki kartlar
+     ) p
+       ON p.MEDIA_ID = k.MEDIA_ID
+      AND p.PERMISSION_UPD_DATE <  k.SKOR_TARIHI + 1                       -- Perşembe gün sonuna kadar yapılan değişiklikler
+      AND p.SONRAKI_DEGISIKLIK  >= k.SKOR_TARIHI + 1                       -- Perşembe gün sonunda hâlâ geçerli olan kayıt
+GROUP BY k.SKOR_TARIHI, k.PARTY_ID;
 
--- Kontrol: kaç kişinin açık kartı var, toplam kart sayısı
+-- Kontrol
 SELECT SKOR_TARIHI,
-       COUNT(DISTINCT PARTY_ID) AS KARTI_OLAN_KISI,
-       COUNT(*)                 AS KART_SAYISI
-FROM BNS_KY_KART
+       COUNT(*)                                              AS KISI,
+       SUM(KART_SAYISI)                                      AS KART,
+       SUM(YETKI_LOGU_OLAN)                                  AS LOGU_OLAN_KART,
+       SUM(CASE WHEN YURTICI_KAPALI  > 0 THEN 1 ELSE 0 END)  AS YURTICI_KAPALI_KISI,
+       SUM(CASE WHEN YURTDISI_KAPALI > 0 THEN 1 ELSE 0 END)  AS YURTDISI_KAPALI_KISI
+FROM BNS_KY_YETKI
 GROUP BY SKOR_TARIHI
 ORDER BY SKOR_TARIHI;
