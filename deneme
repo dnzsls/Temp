@@ -1,57 +1,24 @@
-DROP TABLE BNS_BA_LISTE;
-
-/* ===== 4) Final liste: alt kırılım (son ödeme penceresi yok) ===== */
-CREATE TABLE BNS_BA_LISTE AS
+CREATE TABLE BNS_KY_KITLE AS
 SELECT kitle.data_date,
        kitle.party_id,
        kitle.profile_probability_1,
-       kitle.call_reason_1,
-       kitle.call_reason_1_prfl_probability,
-       kk_statement.ekstre_tarihi,
-       kk_statement.son_odeme,
-       kk_statement.donem_borcu_tl,
-       kk_statement.onceki_borc,
-       kk_statement.faiz,
-       eh_statement.eh_son_odeme,
-       eh_statement.eh_borc,
-       urun_sahipligi.bik_flg,
-       urun_sahipligi.esnek_hesap_flg,
-       urun_sahipligi.fatura_odemesi_flg,
-       urun_sahipligi.kredi_karti_flg,
+       tahmin_reason.call_reason_1,
+       tahmin_reason.call_reason_1_prfl_probability
+FROM (
+      SELECT *
+      FROM DM_CAD.OUT_MIM_CALL_ESTIMATION_MODEL
+      WHERE ADJUSTED_MODEL_SCORE = 1
+        AND data_date IN (SELECT SKOR_TARIHI FROM BNS_BOT_TARIH)
+     ) kitle
+INNER JOIN (
+      SELECT *
+      FROM DM_CAD.OUT_MIM_CALL_REASON_ADJ_MODEL
+      WHERE TRIM(call_reason_1) = 'Kart yetki talimatları'
+        AND data_date IN (SELECT SKOR_TARIHI FROM BNS_BOT_TARIH)
+     ) tahmin_reason ON kitle.PARTY_ID = tahmin_reason.PARTY_ID AND kitle.data_date = tahmin_reason.data_date;
 
-       CASE
-         WHEN kk_statement.faiz > 0            THEN 'Kredi Kartı Yapılandırma'              -- kartta faiz var
-         WHEN kk_statement.donem_borcu_tl > 0  THEN 'Kredi Kartı Borç Ödeme ve İşlemleri'   -- kartta borç var
-         WHEN eh_statement.eh_borc > 0         THEN 'Esnek Hesap Borç Ödeme'                -- kart borcu yok, EH borcu var
-         WHEN urun_sahipligi.bik_flg = 1       THEN 'Bireysel Kredi Borç Ödeme'             -- kredisi var
-         ELSE                                       'Diğer'
-       END AS ALT_KIRILIM
-
-FROM BNS_BA_KITLE kitle
-
-LEFT JOIN BNS_BA_KK kk_statement
-       ON kitle.party_id = kk_statement.party_id AND kitle.data_date = kk_statement.skor_tarihi
-
-LEFT JOIN BNS_BA_EH eh_statement
-       ON kitle.party_id = eh_statement.party_id AND kitle.data_date = eh_statement.skor_tarihi
-
-LEFT JOIN (
-      SELECT a.data_date,
-             a.party_id,
-             MAX(CASE WHEN a.PRODUCT_GROUP_ID = 4  AND a.own_product_flg = 1 THEN 1 ELSE 0 END) AS bik_flg,
-             MAX(CASE WHEN a.PRODUCT_GROUP_ID = 21 AND a.own_product_flg = 1 THEN 1 ELSE 0 END) AS esnek_hesap_flg,
-             MAX(CASE WHEN a.PRODUCT_GROUP_ID = 25 AND a.own_product_flg = 1 THEN 1 ELSE 0 END) AS fatura_odemesi_flg,
-             MAX(CASE WHEN a.PRODUCT_GROUP_ID = 39 AND a.own_product_flg = 1 THEN 1 ELSE 0 END) AS kredi_karti_flg
-      FROM DM.CNF_CUSTOMER_PRD_SUMMARY_DAILY a
-      INNER JOIN BNS_BA_KITLE k
-              ON a.party_id = k.party_id AND a.data_date = k.data_date      -- sadece kitle
-      GROUP BY a.data_date, a.party_id
-     ) urun_sahipligi
-       ON kitle.party_id = urun_sahipligi.party_id AND kitle.data_date = urun_sahipligi.data_date;
-
-
-/* Kontrol */
-SELECT data_date, ALT_KIRILIM, COUNT(*) AS KISI
-FROM BNS_BA_LISTE
-GROUP BY data_date, ALT_KIRILIM
-ORDER BY data_date, KISI DESC;
+-- Kontrol
+SELECT data_date, COUNT(*) AS KISI
+FROM BNS_KY_KITLE
+GROUP BY data_date
+ORDER BY data_date;
