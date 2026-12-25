@@ -1,36 +1,58 @@
-CREATE TABLE BNS_KY_YETKI AS
-SELECT k.SKOR_TARIHI,
-       k.PARTY_ID,
-       COUNT(*)                                                             AS KART_SAYISI,
-       COUNT(p.MEDIA_ID)                                                    AS YETKI_LOGU_OLAN,
-       SUM(CASE WHEN p.DOMESTIC_PERMISSION_FLG      = 0 THEN 1 ELSE 0 END)  AS YURTICI_KAPALI,
-       SUM(CASE WHEN p.INTERNATIONAL_PERMISSION_FLG = 0 THEN 1 ELSE 0 END)  AS YURTDISI_KAPALI,
-       MAX(p.PERMISSION_UPD_DATE)                                           AS SON_YETKI_DEGISIKLIGI
-FROM BNS_KY_KART k
-LEFT JOIN (
-      -- Her yetki kaydının geçerli olduğu aralık: bu değişiklik → bir sonraki değişiklik
-      SELECT MEDIA_ID,
-             DOMESTIC_PERMISSION_FLG,
-             INTERNATIONAL_PERMISSION_FLG,
-             PERMISSION_UPD_DATE,
-             NVL(LEAD(PERMISSION_UPD_DATE) OVER (PARTITION BY MEDIA_ID ORDER BY CREATE_DATE_TIME),
-                 TO_DATE('31129999 00:00:00','DDMMYYYY hh24:mi:ss')) AS SONRAKI_DEGISIKLIK
-      FROM EDW.MED_CARD_E_COMMERCE_PERM_LOG
-      WHERE SOURCE_SYSTEM_ID = 33
-        AND MEDIA_ID IN (SELECT MEDIA_ID FROM BNS_KY_KART)                 -- sadece kitledeki kartlar
-     ) p
-       ON p.MEDIA_ID = k.MEDIA_ID
-      AND p.PERMISSION_UPD_DATE <  k.SKOR_TARIHI + 1                       -- Perşembe gün sonuna kadar yapılan değişiklikler
-      AND p.SONRAKI_DEGISIKLIK  >= k.SKOR_TARIHI + 1                       -- Perşembe gün sonunda hâlâ geçerli olan kayıt
-GROUP BY k.SKOR_TARIHI, k.PARTY_ID;
+CREATE TABLE BNS_KY_LISTE AS
+SELECT kitle.data_date,
+       kitle.party_id,
+       kitle.profile_probability_1,
+       kitle.call_reason_1,
+       kitle.call_reason_1_prfl_probability,
 
--- Kontrol
-SELECT SKOR_TARIHI,
-       COUNT(*)                                              AS KISI,
-       SUM(KART_SAYISI)                                      AS KART,
-       SUM(YETKI_LOGU_OLAN)                                  AS LOGU_OLAN_KART,
-       SUM(CASE WHEN YURTICI_KAPALI  > 0 THEN 1 ELSE 0 END)  AS YURTICI_KAPALI_KISI,
-       SUM(CASE WHEN YURTDISI_KAPALI > 0 THEN 1 ELSE 0 END)  AS YURTDISI_KAPALI_KISI
-FROM BNS_KY_YETKI
-GROUP BY SKOR_TARIHI
-ORDER BY SKOR_TARIHI;
+       -- Alt kırılım: önce kart, sonra esnek hesap, kalanlar diğer
+       CASE
+         WHEN urun_sahipligi.kredi_karti_flg = 1
+           OR urun_sahipligi.banka_karti_flg = 1
+           OR kart_yetki.kart_sayisi > 0        THEN 'Kartı Yetki ve İşlem Sorunları'
+         WHEN urun_sahipligi.esnek_hesap_flg = 1 THEN 'Esnek Hesap ve Diğer İşlemler'
+         ELSE                                         'Diğer'
+       END AS ALT_KIRILIM,
+
+       -- Mesaj tipi: kredi kartlarının internet alışverişi yetkisi (skor günü sonu)
+       CASE
+         WHEN kart_yetki.yurtici_kapali > 0
+           OR kart_yetki.yurtdisi_kapali > 0    THEN 'İnternet alışverişi kapalı'
+         WHEN kart_yetki.yetki_logu_olan > 0    THEN 'Yetkiler açık'
+         WHEN kart_yetki.kart_sayisi > 0        THEN 'Yetki logu yok'
+         ELSE                                        'Kredi kartı yok'
+       END AS YETKI_DURUMU,
+
+       kart_yetki.kart_sayisi,
+       kart_yetki.yetki_logu_olan,
+       kart_yetki.yurtici_kapali,
+       kart_yetki.yurtdisi_kapali,
+       kart_yetki.son_yetki_degisikligi,
+       urun_sahipligi.kredi_karti_flg,
+       urun_sahipligi.banka_karti_flg,
+       urun_sahipligi.esnek_hesap_flg
+
+FROM BNS_KY_KITLE kitle
+
+LEFT JOIN BNS_KY_YETKI kart_yetki
+       ON kitle.party_id = kart_yetki.party_id AND kitle.data_date = kart_yetki.skor_tarihi
+
+LEFT JOIN (
+      SELECT a.data_date,
+             a.party_id,
+             MAX(CASE WHEN a.PRODUCT_GROUP_ID = 39 AND a.own_product_flg = 1 THEN 1 ELSE 0 END) AS kredi_karti_flg,
+             MAX(CASE WHEN a.PRODUCT_GROUP_ID = -1 AND a.own_product_flg = 1 THEN 1 ELSE 0 END) AS banka_karti_flg,  -- -1 yerine banka kartı ID'si
+             MAX(CASE WHEN a.PRODUCT_GROUP_ID = 21 AND a.own_product_flg = 1 THEN 1 ELSE 0 END) AS esnek_hesap_flg
+      FROM DM.CNF_CUSTOMER_PRD_SUMMARY_DAILY a
+      INNER JOIN BNS_KY_KITLE k
+              ON a.party_id = k.party_id AND a.data_date = k.data_date      -- sadece kitle
+      GROUP BY a.data_date, a.party_id
+     ) urun_sahipligi
+       ON kitle.party_id = urun_sahipligi.party_id AND kitle.data_date = urun_sahipligi.data_date;
+
+
+/* Kontrol */
+SELECT data_date, ALT_KIRILIM, YETKI_DURUMU, COUNT(*) AS KISI
+FROM BNS_KY_LISTE
+GROUP BY data_date, ALT_KIRILIM, YETKI_DURUMU
+ORDER BY data_date, ALT_KIRILIM, KISI DESC;
