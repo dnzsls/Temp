@@ -1,22 +1,57 @@
-SELECT k.data_date,
-       COUNT(*)                                               AS KISI,
-       SUM(CASE WHEN o.duzenli_odeme_aktif > 0 THEN 1 ELSE 0 END) AS DUZENLI_ODEME_AKTIF,
-       SUM(CASE WHEN o.fatura_talimat_aktif > 0 THEN 1 ELSE 0 END) AS FATURA_TALIMAT_AKTIF,
-       SUM(CASE WHEN o.kk_talimat_aktif     > 0 THEN 1 ELSE 0 END) AS KK_TALIMAT_AKTIF,
-       SUM(CASE WHEN o.hgs_aktif            > 0 THEN 1 ELSE 0 END) AS HGS_AKTIF
-FROM BNS_PT_KITLE k
+CREATE TABLE BNS_PT_LISTE AS
+SELECT kitle.data_date,
+       kitle.party_id,
+       kitle.profile_probability_1,
+       kitle.call_reason_1,
+       kitle.call_reason_1_prfl_probability,
+
+       CASE
+         WHEN ozet.hgs_aktif > 0                          THEN 'HGS İşlemleri'
+         WHEN ozet.kk_talimat_aktif > 0
+           OR ozet.duzenli_odeme_aktif > 0                THEN 'Otomatik Ödeme Yönetimi'
+         WHEN ozet.manuel_fatura > 0                      THEN 'Fatura Ödemeleri'
+         ELSE                                                  'Havale ve EFT/FAST Transfer İşlemleri'
+       END AS ALT_KIRILIM,
+
+       ozet.hgs_aktif,
+       ozet.kk_talimat_aktif,
+       ozet.duzenli_odeme_aktif,
+       ozet.fatura_talimat_aktif,
+       ozet.manuel_fatura,
+       ozet.otomatik_fatura,
+       ozet.hgs_talimat,
+       ozet.otomatik_odeme,
+       ozet.fatura_talimat,
+       ozet.kk_odeme_talimat
+
+FROM BNS_PT_KITLE kitle
+
 LEFT JOIN (
+      -- Müşteri özet tablosu (şube satırları kişi başına tek satıra indirilir; -1 değerleri 0 sayılır)
       SELECT a.data_date,
              a.party_id,
-             MAX(GREATEST(NVL(a.NOF_ACTIVE_REGULAR_PMNT_ORD_HB, 0), 0)) AS duzenli_odeme_aktif,   -- son 3 ay düzenli ödeme talimatı çalışmış
-             MAX(GREATEST(NVL(a.NOF_ACTIVE_BILL_ORDER_HB, 0), 0))       AS fatura_talimat_aktif,  -- son 3 ay fatura talimatı çalışmış
-             MAX(GREATEST(NVL(a.NOF_ACTIVE_CC_ORDER_HB, 0), 0))         AS kk_talimat_aktif,      -- son 3 ay KK talimatı çalışmış
-             MAX(GREATEST(NVL(a.NOF_ACTIVE_HGS_ORDER_HB, 0), 0))        AS hgs_aktif              -- son 3 ay HGS yüklemesi olmuş
+             -- Son 3 ayda aktif (kurallarda kullanılan)
+             MAX(GREATEST(NVL(a.NOF_ACTIVE_HGS_ORDER_HB, 0), 0))         AS hgs_aktif,            -- son 3 ay HGS yüklemesi
+             MAX(GREATEST(NVL(a.NOF_ACTIVE_CC_ORDER_HB, 0), 0))          AS kk_talimat_aktif,     -- son 3 ay KK talimatı çalışmış
+             MAX(GREATEST(NVL(a.NOF_ACTIVE_REGULAR_PMNT_ORD_HB, 0), 0))  AS duzenli_odeme_aktif,  -- son 3 ay düzenli ödeme çalışmış
+             MAX(GREATEST(NVL(a.NOF_MANUAL_PAID_BILL_HB, 0), 0))         AS manuel_fatura,        -- son 3 ay manuel ödenen fatura
+             -- Bilgi
+             MAX(GREATEST(NVL(a.NOF_ACTIVE_BILL_ORDER_HB, 0), 0))        AS fatura_talimat_aktif, -- son 3 ay fatura talimatı çalışmış
+             MAX(GREATEST(NVL(a.NOF_AUTOMATIC_PAID_BILL_HB, 0), 0))      AS otomatik_fatura,      -- son 3 ay otomatik ödenen fatura
+             MAX(GREATEST(NVL(a.NOF_OPEN_HGS_ORDER, 0), 0))              AS hgs_talimat,          -- açık HGS talimatı
+             MAX(GREATEST(NVL(a.NOF_PAYMENT_ORDER, 0), 0))               AS otomatik_odeme,       -- otomatik ödeme talimatı
+             MAX(GREATEST(NVL(a.NOF_INVOICE_PAYMENT_ORDER, 0), 0))       AS fatura_talimat,       -- fatura talimatı
+             MAX(GREATEST(NVL(a.NOF_OPEN_CC_WITH_PMNT_ORDER, 0), 0))     AS kk_odeme_talimat      -- KK ödeme talimatı
       FROM DM.CNF_CUSTOMER_SUMMARY_DAILY a
-      INNER JOIN BNS_PT_KITLE k2
-              ON a.party_id = k2.party_id AND a.data_date = k2.data_date
+      INNER JOIN BNS_PT_KITLE k
+              ON a.party_id = k.party_id AND a.data_date = k.data_date      -- sadece kitle
       GROUP BY a.data_date, a.party_id
-     ) o
-       ON k.party_id = o.party_id AND k.data_date = o.data_date
-GROUP BY k.data_date
-ORDER BY k.data_date;
+     ) ozet
+       ON kitle.party_id = ozet.party_id AND kitle.data_date = ozet.data_date;
+
+
+/* Kontrol */
+SELECT data_date, ALT_KIRILIM, COUNT(*) AS KISI
+FROM BNS_PT_LISTE
+GROUP BY data_date, ALT_KIRILIM
+ORDER BY data_date, KISI DESC;
