@@ -1,16 +1,10 @@
--- Ham model: 5 ikili modelin hepsi, her neden kaç kişiye verilmiş
-SELECT a.MODEL_TYPE_ID,
-       a.MODEL_SCORE,
-       TRIM(x.CALL_REASON) AS NEDEN,
-       SUM(CASE WHEN a.data_date = TO_DATE('16042026 00:00:00','DDMMYYYY hh24:mi:ss') THEN 1 ELSE 0 END) AS H_16_04,
-       SUM(CASE WHEN a.data_date = TO_DATE('23042026 00:00:00','DDMMYYYY hh24:mi:ss') THEN 1 ELSE 0 END) AS H_23_04,
-       SUM(CASE WHEN a.data_date = TO_DATE('12112026 00:00:00','DDMMYYYY hh24:mi:ss') THEN 1 ELSE 0 END) AS H_12_11
-FROM DM_CAD.OUT_MIM_CALL_REASON_MODEL a
-LEFT JOIN DM_CAD.OUT_MIM_CALL_RSN_X_MODEL_SCORE x
-       ON x.MODEL_TYPE_ID = a.MODEL_TYPE_ID
-      AND x.MODEL_SCORE   = a.MODEL_SCORE
-WHERE a.data_date IN (TO_DATE('16042026 00:00:00','DDMMYYYY hh24:mi:ss'),
-                      TO_DATE('23042026 00:00:00','DDMMYYYY hh24:mi:ss'),
-                      TO_DATE('12112026 00:00:00','DDMMYYYY hh24:mi:ss'))
-GROUP BY a.MODEL_TYPE_ID, a.MODEL_SCORE, TRIM(x.CALL_REASON)
-ORDER BY a.MODEL_TYPE_ID, a.MODEL_SCORE;
+SELECT data_date,
+       COUNT(*)                                                     AS KISI,
+       SUM(CASE WHEN MODEL_SCORE = 0 THEN 1 ELSE 0 END)             AS HESAP_OZETI,
+       ROUND(100 * AVG(CASE WHEN MODEL_SCORE = 0 THEN 1 ELSE 0 END), 1) AS HO_YUZDE,
+       ROUND(AVG(PROFILE_PROBABILITY_0), 3)                         AS ORT_OLASILIK_HO
+FROM DM_CAD.OUT_MIM_CALL_REASON_MODEL
+WHERE MODEL_TYPE_ID = 255
+  AND data_date >= TO_DATE('01012026 00:00:00','DDMMYYYY hh24:mi:ss')
+GROUP BY data_date
+ORDER BY data_date;
