@@ -1,10 +1,69 @@
-SELECT data_date,
-       COUNT(*)                                                     AS KISI,
-       SUM(CASE WHEN MODEL_SCORE = 0 THEN 1 ELSE 0 END)             AS HESAP_OZETI,
-       ROUND(100 * AVG(CASE WHEN MODEL_SCORE = 0 THEN 1 ELSE 0 END), 1) AS HO_YUZDE,
-       ROUND(AVG(PROFILE_PROBABILITY_0), 3)                         AS ORT_OLASILIK_HO
-FROM DM_CAD.OUT_MIM_CALL_REASON_MODEL
-WHERE MODEL_TYPE_ID = 255
-  AND data_date >= TO_DATE('01012026 00:00:00','DDMMYYYY hh24:mi:ss')
+CREATE TABLE BNS_BS_KITLE AS
+SELECT kitle.data_date,
+       kitle.party_id,
+       kitle.profile_probability_1,
+       tahmin_reason.call_reason_1,
+       tahmin_reason.call_reason_1_prfl_probability
+FROM (
+      SELECT *
+      FROM DM_CAD.OUT_MIM_CALL_ESTIMATION_MODEL
+      WHERE ADJUSTED_MODEL_SCORE = 1
+        AND data_date IN (SELECT SKOR_TARIHI FROM BNS_BOT_TARIH)
+     ) kitle
+INNER JOIN (
+      SELECT *
+      FROM DM_CAD.OUT_MIM_CALL_REASON_ADJ_MODEL
+      WHERE TRIM(call_reason_1) = 'Başvuru sonrası işlemler'
+        AND data_date IN (SELECT SKOR_TARIHI FROM BNS_BOT_TARIH)
+     ) tahmin_reason ON kitle.party_id = tahmin_reason.party_id AND kitle.data_date = tahmin_reason.data_date;
+
+-- Kontrol
+SELECT data_date, COUNT(*) AS KISI
+FROM BNS_BS_KITLE
 GROUP BY data_date
 ORDER BY data_date;
+
+
+
+CREATE TABLE BNS_BS_KURYE AS
+SELECT k.data_date AS SKOR_TARIHI,
+       k.party_id  AS PARTY_ID,
+       COUNT(*)                                                         AS PAKET_SAYISI,
+       MAX(p.COURIER_DELIVERY_TIME)                                     AS SON_KURYE_CIKIS,
+       -- skor günü itibarıyla hâlâ yolda olan paket (teslim yok, iade yok)
+       MAX(CASE WHEN (p.CUSTOMER_DELIVERY_TIME   IS NULL OR p.CUSTOMER_DELIVERY_TIME   >= k.data_date + 1)
+                 AND (p.PACKAGE_BANK_RETURN_TIME IS NULL OR p.PACKAGE_BANK_RETURN_TIME >= k.data_date + 1)
+                THEN 1 ELSE 0 END)                                      AS YOLDA_FLG,
+       -- skor gününe kadar ilk ziyaret başarısız olmuş
+       MAX(CASE WHEN p.CUST_FRST_VISIT_COUR_RET_DESC IS NOT NULL
+                 AND p.CUSTOMER_FIRST_VISIT_TIME < k.data_date + 1
+                THEN 1 ELSE 0 END)                                      AS ILK_ZIYARET_BASARISIZ_FLG,
+       -- skor gününe kadar bankaya iade olmuş
+       MAX(CASE WHEN p.PACKAGE_BANK_RETURN_TIME < k.data_date + 1
+                THEN 1 ELSE 0 END)                                      AS IADE_FLG,
+       -- skor gününe kadar teslim edilmiş
+       MAX(CASE WHEN p.CUSTOMER_DELIVERY_TIME < k.data_date + 1
+                THEN 1 ELSE 0 END)                                      AS TESLIM_FLG
+FROM BNS_BS_KITLE k
+INNER JOIN DM.CNF_COURIER_PACKAGE_SUMMARY p
+        ON p.PARTY_ID = k.party_id
+       AND p.COURIER_DELIVERY_TIME <  k.data_date + 1          -- skor günü sonuna kadar kuryeye çıkmış
+       AND p.COURIER_DELIVERY_TIME >= k.data_date - 14         -- son 14 günde
+WHERE p.COURIER_DELIVERY_TIME >= (SELECT MIN(SKOR_TARIHI) - 14 FROM BNS_BOT_TARIH)
+  AND p.COURIER_DELIVERY_TIME <  (SELECT MAX(SKOR_TARIHI) + 1  FROM BNS_BOT_TARIH)
+GROUP BY k.data_date, k.party_id;
+
+
+/* Kontrol: kitlenin kaçında son 14 günde paket var, durumları ne */
+SELECT k.data_date,
+       COUNT(*)                                  AS KITLE,
+       COUNT(b.PARTY_ID)                         AS PAKETI_OLAN,
+       SUM(b.YOLDA_FLG)                          AS YOLDA,
+       SUM(b.ILK_ZIYARET_BASARISIZ_FLG)          AS ILK_ZIYARET_BASARISIZ,
+       SUM(b.IADE_FLG)                           AS IADE,
+       SUM(b.TESLIM_FLG)                         AS TESLIM
+FROM BNS_BS_KITLE k
+LEFT JOIN BNS_BS_KURYE b
+       ON b.PARTY_ID = k.party_id AND b.SKOR_TARIHI = k.data_date
+GROUP BY k.data_date
+ORDER BY k.data_date;
