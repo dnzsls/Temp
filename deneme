@@ -1,83 +1,5 @@
-/* Yeniden koşarken önce sil:
-DROP TABLE BNS_HO_KITLE; DROP TABLE BNS_HO_KK; DROP TABLE BNS_HO_EH; DROP TABLE BNS_HO_LISTE;
-*/
+/* DROP TABLE BNS_HO_LISTE; */
 
-/* ===== 1) Kitle: arama modeli "arar" + neden modeli 1. sırada hesap özeti ===== */
-CREATE TABLE BNS_HO_KITLE AS
-SELECT kitle.data_date,
-       kitle.party_id,
-       kitle.profile_probability_1,
-       tahmin_reason.call_reason_1,
-       tahmin_reason.call_reason_1_prfl_probability
-FROM (
-      SELECT *
-      FROM DM_CAD.OUT_MIM_CALL_ESTIMATION_MODEL
-      WHERE ADJUSTED_MODEL_SCORE = 1
-        AND data_date IN (SELECT SKOR_TARIHI FROM BNS_BOT_TARIH)
-     ) kitle
-INNER JOIN (
-      SELECT *
-      FROM DM_CAD.OUT_MIM_CALL_REASON_ADJ_MODEL
-      WHERE TRIM(call_reason_1) = 'Hesap özeti ve borç sorgulama işlemleri'
-        AND data_date IN (SELECT SKOR_TARIHI FROM BNS_BOT_TARIH)
-     ) tahmin_reason ON kitle.party_id = tahmin_reason.party_id AND kitle.data_date = tahmin_reason.data_date;
-
-
-/* ===== 2) KK: kitledeki kişilerin her kartının skor gününe kadar kesilmiş son ekstresi ===== */
-CREATE TABLE BNS_HO_KK AS
-SELECT y.SKOR_TARIHI,
-       y.PARTY_ID,
-       MAX(y.STATEMENT_DATE)            AS EKSTRE_TARIHI,
-       MAX(y.DUE_DATE)                  AS SON_ODEME,
-       SUM(y.CURR_TERM_DEBT_AMOUNT_TL)  AS DONEM_BORCU_TL
-FROM (
-      SELECT k.data_date AS SKOR_TARIHI,
-             k.party_id  AS PARTY_ID,
-             x.STATEMENT_DATE,
-             x.DUE_DATE,
-             x.CURR_TERM_DEBT_AMOUNT_TL,
-             ROW_NUMBER() OVER (PARTITION BY k.data_date, x.CONTRACT_ID
-                                ORDER BY x.STATEMENT_DATE DESC) AS RN      -- kartın son ekstresi
-      FROM BNS_HO_KITLE k
-      INNER JOIN EDW.CON_CREDIT_CARD b
-              ON TO_NUMBER(b.PRIMARY_OWNER_PARTY_ID) = k.party_id
-      INNER JOIN EDW.CON_CC_STATEMENT x
-              ON x.CONTRACT_ID     = b.CONTRACT_ID
-             AND x.STATEMENT_DATE <= k.data_date
-             AND x.STATEMENT_DATE >  k.data_date - 40
-      WHERE x.STATEMENT_DATE >= (SELECT MIN(SKOR_TARIHI) - 40 FROM BNS_BOT_TARIH)
-        AND x.STATEMENT_DATE <= (SELECT MAX(SKOR_TARIHI)      FROM BNS_BOT_TARIH)
-     ) y
-WHERE y.RN = 1
-GROUP BY y.SKOR_TARIHI, y.PARTY_ID;
-
-
-/* ===== 3) EH: kitledeki kişilerin her esnek hesabının son ekstresi ===== */
-CREATE TABLE BNS_HO_EH AS
-SELECT y.SKOR_TARIHI,
-       y.PARTY_ID,
-       SUM(y.TOT_DEBT_AMOUNT) AS EH_BORC                -- artı = müşteri borçlu
-FROM (
-      SELECT k.data_date AS SKOR_TARIHI,
-             k.party_id  AS PARTY_ID,
-             s.TOT_DEBT_AMOUNT,
-             ROW_NUMBER() OVER (PARTITION BY k.data_date, s.CONTRACT_ID
-                                ORDER BY s.STATEMENT_DATE DESC) AS RN
-      FROM BNS_HO_KITLE k
-      INNER JOIN EDW.CON_OVERDRAFT e
-              ON TO_NUMBER(e.PRIMARY_OWNER_PARTY_ID) = k.party_id
-      INNER JOIN EDW.CON_OVERDRAFT_STATEMENT s
-              ON s.CONTRACT_ID     = e.CONTRACT_ID
-             AND s.STATEMENT_DATE <= k.data_date
-             AND s.STATEMENT_DATE >  k.data_date - 40
-      WHERE s.STATEMENT_DATE >= (SELECT MIN(SKOR_TARIHI) - 40 FROM BNS_BOT_TARIH)
-        AND s.STATEMENT_DATE <= (SELECT MAX(SKOR_TARIHI)      FROM BNS_BOT_TARIH)
-     ) y
-WHERE y.RN = 1
-GROUP BY y.SKOR_TARIHI, y.PARTY_ID;
-
-
-/* ===== 4) Final liste ===== */
 CREATE TABLE BNS_HO_LISTE AS
 SELECT kitle.data_date,
        kitle.party_id,
@@ -85,24 +7,15 @@ SELECT kitle.data_date,
        kitle.call_reason_1,
        kitle.call_reason_1_prfl_probability,
 
-       -- Alt kırılım (sırayla, ilk tutan geçerli)
+       -- Alt kırılım: ürün sahipliğine göre (sırayla, ilk tutan geçerli)
        CASE
-         WHEN urun_sahipligi.esnek_hesap_flg = 1
-          AND eh_statement.eh_borc > 0                                   THEN 'Esnek Hesap Borç ve Özet Bilgileri'
-         WHEN urun_sahipligi.bik_flg = 1                                 THEN 'Bireysel Kredi Borç ve Taksit Bilgileri'
-         WHEN urun_sahipligi.kredi_karti_flg = 1
-          AND (    kk_statement.ekstre_tarihi >  kitle.data_date - 7               -- ekstre son 7 günde kesildi
-               OR (    kk_statement.son_odeme >= kitle.data_date + 2
-                   AND kk_statement.son_odeme <  kitle.data_date + 9))             -- ya da son ödeme bu hafta
-                                                                         THEN 'Kredi Kartı Borç ve Özet Bilgileri'
-         WHEN urun_sahipligi.vadesiz_flg = 1                             THEN 'Vadesiz Hesap Bakiye ve Hareketleri'
-         ELSE                                                                 'Diğer'
+         WHEN urun_sahipligi.kredi_karti_flg = 1 THEN 'Kredi Kartı Borç ve Özet Bilgileri'
+         WHEN urun_sahipligi.bik_flg         = 1 THEN 'Bireysel Kredi Borç ve Taksit Bilgileri'
+         WHEN urun_sahipligi.esnek_hesap_flg = 1 THEN 'Esnek Hesap Borç ve Özet Bilgileri'
+         WHEN urun_sahipligi.vadesiz_flg     = 1 THEN 'Vadesiz Hesap Bakiye ve Hareketleri'
+         ELSE                                         'Diğer'
        END AS ALT_KIRILIM,
 
-       kk_statement.ekstre_tarihi,
-       kk_statement.son_odeme,
-       kk_statement.donem_borcu_tl,
-       eh_statement.eh_borc,
        urun_sahipligi.kredi_karti_flg,
        urun_sahipligi.bik_flg,
        urun_sahipligi.esnek_hesap_flg,
@@ -110,14 +23,8 @@ SELECT kitle.data_date,
 
 FROM BNS_HO_KITLE kitle
 
-LEFT JOIN BNS_HO_KK kk_statement
-       ON kitle.party_id = kk_statement.party_id AND kitle.data_date = kk_statement.skor_tarihi
-
-LEFT JOIN BNS_HO_EH eh_statement
-       ON kitle.party_id = eh_statement.party_id AND kitle.data_date = eh_statement.skor_tarihi
-
 LEFT JOIN (
-      -- Ürün sahipliği: müşteri özet tablosu (şube satırları kişi başına tek satıra iner, -1 = yok)
+      -- Ürün sahipliği: müşteri özet tablosu (şube satırları kişi başına tek satıra iner)
       SELECT a.data_date,
              a.party_id,
              MAX(CASE WHEN a.NOF_OPEN_CC             > 0 THEN 1 ELSE 0 END) AS kredi_karti_flg,
@@ -132,8 +39,19 @@ LEFT JOIN (
        ON kitle.party_id = urun_sahipligi.party_id AND kitle.data_date = urun_sahipligi.data_date;
 
 
-/* Kontrol */
+/* Kontrol 1: alt kırılım dağılımı */
 SELECT data_date, ALT_KIRILIM, COUNT(*) AS KISI
 FROM BNS_HO_LISTE
 GROUP BY data_date, ALT_KIRILIM
 ORDER BY data_date, KISI DESC;
+
+/* Kontrol 2: kaçında hangi ürün var (sıralama kararı için) */
+SELECT data_date,
+       COUNT(*)             AS KISI,
+       SUM(kredi_karti_flg) AS KK_VAR,
+       SUM(bik_flg)         AS BIK_VAR,
+       SUM(esnek_hesap_flg) AS EH_VAR,
+       SUM(vadesiz_flg)     AS VADESIZ_VAR
+FROM BNS_HO_LISTE
+GROUP BY data_date
+ORDER BY data_date;
