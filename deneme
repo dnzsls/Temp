@@ -1,31 +1,24 @@
-# AYAR KONTROLÜ — sunucudaki ayar değerlerini yazdırır (yalnız okur, hiçbir şeyi değiştirmez)
-import hashlib
+CREATE TABLE BNS_HO_KITLE AS
+SELECT kitle.data_date,
+       kitle.party_id,
+       kitle.profile_probability_1,
+       tahmin_reason.call_reason_1,
+       tahmin_reason.call_reason_1_prfl_probability
+FROM (
+      SELECT *
+      FROM DM_CAD.OUT_MIM_CALL_ESTIMATION_MODEL
+      WHERE ADJUSTED_MODEL_SCORE = 1
+        AND data_date IN (SELECT SKOR_TARIHI FROM BNS_BOT_TARIH)
+     ) kitle
+INNER JOIN (
+      SELECT *
+      FROM DM_CAD.OUT_MIM_CALL_REASON_ADJ_MODEL
+      WHERE TRIM(call_reason_1) = 'Hesap özeti ve borç sorgulama işlemleri'
+        AND data_date IN (SELECT SKOR_TARIHI FROM BNS_BOT_TARIH)
+     ) tahmin_reason ON kitle.PARTY_ID = tahmin_reason.PARTY_ID AND kitle.data_date = tahmin_reason.data_date;
 
-def ayar_kontrolu(kuyruk):
-    def sirala(deger):                                   # set'lerin sırası her koşuda değişmesin
-        if isinstance(deger, (set, frozenset)):
-            return sorted((sirala(x) for x in deger), key=repr)
-        if isinstance(deger, dict):
-            return {k: sirala(v) for k, v in deger.items()}
-        if isinstance(deger, (list, tuple)):
-            return [sirala(x) for x in deger]
-        return deger
-
-    def satir(ad, deger):
-        metin = repr(sirala(deger))
-        iz = hashlib.md5(metin.encode('utf-8')).hexdigest()[:8]   # uzun değerin kısa parmak izi
-        if isinstance(deger, str) and ('SELECT' in deger.upper() or 'DM.' in deger.upper()):
-            return f"{ad} = <sorgu gizlendi, iz={iz}>"
-        if len(metin) > 300:
-            eleman_sayisi = len(deger) if hasattr(deger, '__len__') else '?'
-            return f"{ad} = <uzun {type(deger).__name__}, {eleman_sayisi} eleman, iz={iz}>"
-        return f"{ad} = {metin}"
-
-    izinli_tipler = (bool, int, float, str, dict, list, tuple, set, frozenset, type(None))
-    ayar_adlari = sorted(ad for ad, deger in globals().items()
-                         if ad.isupper() and not ad.startswith('_') and isinstance(deger, izinli_tipler))
-    print(f"KUYRUK: {kuyruk} · {len(ayar_adlari)} ayar")
-    for ad in ayar_adlari:
-        print(satir(ad, globals()[ad]))
-
-ayar_kontrolu("kurumsal")
+-- Kontrol
+SELECT data_date, COUNT(*) AS KISI
+FROM BNS_HO_KITLE
+GROUP BY data_date
+ORDER BY data_date;
