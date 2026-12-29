@@ -25,45 +25,46 @@ ORDER BY data_date;
 
 
 
-CREATE TABLE BNS_BS_KURYE AS
-SELECT k.data_date AS SKOR_TARIHI,
-       k.party_id  AS PARTY_ID,
-       COUNT(*)                                                         AS PAKET_SAYISI,
-       MAX(p.COURIER_DELIVERY_TIME)                                     AS SON_KURYE_CIKIS,
-       -- skor günü itibarıyla hâlâ yolda olan paket (teslim yok, iade yok)
-       MAX(CASE WHEN (p.CUSTOMER_DELIVERY_TIME   IS NULL OR p.CUSTOMER_DELIVERY_TIME   >= k.data_date + 1)
-                 AND (p.PACKAGE_BANK_RETURN_TIME IS NULL OR p.PACKAGE_BANK_RETURN_TIME >= k.data_date + 1)
-                THEN 1 ELSE 0 END)                                      AS YOLDA_FLG,
-       -- skor gününe kadar ilk ziyaret başarısız olmuş
-       MAX(CASE WHEN p.CUST_FRST_VISIT_COUR_RET_DESC IS NOT NULL
-                 AND p.CUSTOMER_FIRST_VISIT_TIME < k.data_date + 1
-                THEN 1 ELSE 0 END)                                      AS ILK_ZIYARET_BASARISIZ_FLG,
-       -- skor gününe kadar bankaya iade olmuş
-       MAX(CASE WHEN p.PACKAGE_BANK_RETURN_TIME < k.data_date + 1
-                THEN 1 ELSE 0 END)                                      AS IADE_FLG,
-       -- skor gününe kadar teslim edilmiş
-       MAX(CASE WHEN p.CUSTOMER_DELIVERY_TIME < k.data_date + 1
-                THEN 1 ELSE 0 END)                                      AS TESLIM_FLG
-FROM BNS_BS_KITLE k
-INNER JOIN DM.CNF_COURIER_PACKAGE_SUMMARY p
-        ON p.PARTY_ID = k.party_id
-       AND p.COURIER_DELIVERY_TIME <  k.data_date + 1          -- skor günü sonuna kadar kuryeye çıkmış
-       AND p.COURIER_DELIVERY_TIME >= k.data_date - 14         -- son 14 günde
-WHERE p.COURIER_DELIVERY_TIME >= (SELECT MIN(SKOR_TARIHI) - 14 FROM BNS_BOT_TARIH)
-  AND p.COURIER_DELIVERY_TIME <  (SELECT MAX(SKOR_TARIHI) + 1  FROM BNS_BOT_TARIH)
-GROUP BY k.data_date, k.party_id;
 
 
-/* Kontrol: kitlenin kaçında son 14 günde paket var, durumları ne */
-SELECT k.data_date,
-       COUNT(*)                                  AS KITLE,
-       COUNT(b.PARTY_ID)                         AS PAKETI_OLAN,
-       SUM(b.YOLDA_FLG)                          AS YOLDA,
-       SUM(b.ILK_ZIYARET_BASARISIZ_FLG)          AS ILK_ZIYARET_BASARISIZ,
-       SUM(b.IADE_FLG)                           AS IADE,
-       SUM(b.TESLIM_FLG)                         AS TESLIM
-FROM BNS_BS_KITLE k
-LEFT JOIN BNS_BS_KURYE b
-       ON b.PARTY_ID = k.party_id AND b.SKOR_TARIHI = k.data_date
-GROUP BY k.data_date
-ORDER BY k.data_date;
+CREATE TABLE BNS_BS_LISTE AS
+SELECT kitle.data_date,
+       kitle.party_id,
+       kitle.profile_probability_1,
+       kitle.call_reason_1,
+       kitle.call_reason_1_prfl_probability,
+
+       -- Alt kırılım: son 14 günde kuryeye çıkan kartı varsa kurye, yoksa başvuru sonucu
+       CASE
+         WHEN kurye.paket_sayisi > 0 THEN 'Başvuru Sonrası Kurye İşlemleri'
+         ELSE                             'Başvuru Sonucunu Öğrenme'
+       END AS ALT_KIRILIM,
+
+       kurye.paket_sayisi,
+       kurye.son_kurye_cikis
+
+FROM BNS_BS_KITLE kitle
+
+LEFT JOIN (
+      -- Kurye: kitledeki kişilerin skordan önceki 14 günde kuryeye çıkan paketleri
+      SELECT k.data_date,
+             k.party_id,
+             COUNT(*)                     AS paket_sayisi,
+             MAX(p.COURIER_DELIVERY_TIME) AS son_kurye_cikis
+      FROM BNS_BS_KITLE k
+      INNER JOIN DM.CNF_COURIER_PACKAGE_SUMMARY p
+              ON p.PARTY_ID = k.party_id
+             AND p.COURIER_DELIVERY_TIME <  k.data_date + 1      -- skor günü sonuna kadar
+             AND p.COURIER_DELIVERY_TIME >= k.data_date - 14     -- son 14 gün
+      WHERE p.COURIER_DELIVERY_TIME >= (SELECT MIN(SKOR_TARIHI) - 14 FROM BNS_BOT_TARIH)
+        AND p.COURIER_DELIVERY_TIME <  (SELECT MAX(SKOR_TARIHI) + 1  FROM BNS_BOT_TARIH)
+      GROUP BY k.data_date, k.party_id
+     ) kurye
+       ON kitle.party_id = kurye.party_id AND kitle.data_date = kurye.data_date;
+
+
+/* Kontrol */
+SELECT data_date, ALT_KIRILIM, COUNT(*) AS KISI
+FROM BNS_BS_LISTE
+GROUP BY data_date, ALT_KIRILIM
+ORDER BY data_date, KISI DESC;
