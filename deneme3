@@ -1,4 +1,4 @@
-/* DROP TABLE BNS_ALT_KIRILIM; */
+DROP TABLE BNS_ALT_KIRILIM;
 
 CREATE TABLE BNS_ALT_KIRILIM AS
 WITH
@@ -7,7 +7,7 @@ tarih_df AS (
       SELECT TO_DATE('24122026 00:00:00','DDMMYYYY hh24:mi:ss') AS SKOR_TARIHI FROM DUAL
 ),
 
--- 1) Kitle: arama modeli "arar" + neden modeli 1. sırada (alt kırılımı olan 6 neden)
+-- 1) Kitle: arama modeli "arar" + neden modelinin 1. sıradaki nedeni
 kitle_df AS (
       SELECT /*+ MATERIALIZE */
              kitle.data_date,
@@ -22,12 +22,6 @@ kitle_df AS (
       WHERE kitle.ADJUSTED_MODEL_SCORE = 1
         AND kitle.data_date         IN (SELECT SKOR_TARIHI FROM tarih_df)
         AND tahmin_reason.data_date IN (SELECT SKOR_TARIHI FROM tarih_df)
-        AND TRIM(tahmin_reason.call_reason_1) IN ('Borç ödeme işlemleri',
-                                                  'Kart yetki talimatları',
-                                                  'Para transferleri ve ödeme işlemleri',
-                                                  'Hesap özeti ve borç sorgulama işlemleri',
-                                                  'Başvuru sonrası işlemler',
-                                                  'Şifre işlemleri')
 ),
 
 -- 2) Kredi kartı: her kartın skor gününe kadar kesilmiş son ekstresi (kişi başına toplam)
@@ -90,7 +84,9 @@ ozet_df AS (
              a.data_date,
              a.party_id,
              MAX(GREATEST(NVL(a.NOF_OPEN_CC, 0), 0))                    AS kk_sayisi,
-             MAX(GREATEST(NVL(a.NOF_OPEN_GPL, 0), 0))                   AS bik_sayisi,
+             MAX(GREATEST(NVL(a.NOF_OPEN_GPL, 0), 0)
+               + GREATEST(NVL(a.NOF_OPEN_CAR_LOAN, 0), 0)
+               + GREATEST(NVL(a.NOF_OPEN_MORTGAGE, 0), 0))              AS bik_sayisi,       -- ihtiyaç + taşıt + konut
              MAX(GREATEST(NVL(a.NOF_OPEN_OVERDRAFT, 0), 0))             AS eh_sayisi,
              MAX(GREATEST(NVL(a.NOF_OPEN_DEMAND_DEPOSIT, 0), 0))        AS vadesiz_sayisi,
              MAX(GREATEST(NVL(a.NOF_ACTIVE_HGS_ORDER_HB, 0), 0))        AS hgs_aktif,
@@ -125,6 +121,8 @@ basvuru_df AS (
              a.party_id,
              MAX(NVL(a.NOF_CC_APP_W1M, 0))      AS kk_basvuru_1ay,
              MAX(NVL(a.NOF_CLOAN_APP_W1M, 0))   AS araba_basvuru_1ay,
+             MAX(NVL(a.NOF_GPL_APP_W1M, 0))     AS bik_basvuru_1ay,          -- ihtiyaç kredisi
+             MAX(NVL(a.NOF_HL_APP_W1M, 0))      AS konut_basvuru_1ay,        -- konut kredisi
              MAX(NVL(a.NOF_APPR_CC_APP_W1M, 0)) AS kk_onayli_basvuru_1ay
       FROM DM_CAD.MVA_CUSTOMER_APPLICATION_DAILY a
       INNER JOIN kitle_df k
@@ -153,10 +151,10 @@ SELECT k.data_date,
                    ELSE                              'Kartı Yetki ve İşlem Sorunları' END
 
          WHEN 'Para transferleri ve ödeme işlemleri' THEN
-              CASE WHEN oz.hgs_aktif > 0                                    THEN 'HGS İşlemleri'
+              CASE WHEN oz.hgs_aktif > 0                                      THEN 'HGS İşlemleri'
                    WHEN oz.kk_talimat_aktif > 0 OR oz.duzenli_odeme_aktif > 0 THEN 'Otomatik Ödeme Yönetimi'
-                   WHEN oz.manuel_fatura >= 15                              THEN 'Fatura Ödemeleri'
-                   ELSE                                                          'Havale ve EFT/FAST Transfer İşlemleri' END
+                   WHEN oz.manuel_fatura >= 15                                THEN 'Fatura Ödemeleri'
+                   ELSE                                                            'Havale ve EFT/FAST Transfer İşlemleri' END
 
          WHEN 'Hesap özeti ve borç sorgulama işlemleri' THEN
               CASE WHEN oz.bik_sayisi > 0       THEN 'Bireysel Kredi Borç ve Taksit Bilgileri'
@@ -166,9 +164,12 @@ SELECT k.data_date,
                    ELSE                              'Diğer' END
 
          WHEN 'Başvuru sonrası işlemler' THEN
-              CASE WHEN ku.paket_sayisi > 0                                  THEN 'Başvuru Sonrası Kurye İşlemleri'
-                   WHEN bs.kk_basvuru_1ay > 0 OR bs.araba_basvuru_1ay > 0    THEN 'Başvuru Sonucunu Öğrenme'
-                   ELSE                                                           'Diğer' END
+              CASE WHEN ku.paket_sayisi > 0              THEN 'Başvuru Sonrası Kurye İşlemleri'
+                   WHEN bs.kk_basvuru_1ay    > 0
+                     OR bs.araba_basvuru_1ay > 0
+                     OR bs.bik_basvuru_1ay   > 0
+                     OR bs.konut_basvuru_1ay > 0         THEN 'Başvuru Sonucunu Öğrenme'
+                   ELSE                                       'Diğer' END
 
          WHEN 'Şifre işlemleri' THEN
               CASE WHEN bs.kk_onayli_basvuru_1ay > 0 THEN 'Kredi Kartı Şifre Alma'
