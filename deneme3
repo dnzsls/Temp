@@ -1,16 +1,40 @@
--- a) Grup 4 tam olarak ne?
 SELECT *
-FROM DM.CNF_PRODUCT_GROUP
-WHERE PRODUCT_GROUP_ID = 4;
-
--- b) Sadece ürün tablosunda BİK görünen 23.829 kişide özet tablosu ham olarak ne yazıyor?
-SELECT o.NOF_OPEN_GPL, o.NOF_OPEN_CAR_LOAN, o.NOF_OPEN_MORTGAGE, COUNT(*) AS KISI
-FROM BNS_ALT_KIRILIM k
-INNER JOIN DM.CNF_CUSTOMER_PRD_SUMMARY_DAILY p
-        ON p.party_id = k.party_id AND p.data_date = k.data_date
-       AND p.PRODUCT_GROUP_ID = 4 AND p.own_product_flg = 1
-INNER JOIN DM.CNF_CUSTOMER_SUMMARY_DAILY o
-        ON o.party_id = k.party_id AND o.data_date = k.data_date
-WHERE k.neden = 'Borç ödeme işlemleri'
-GROUP BY o.NOF_OPEN_GPL, o.NOF_OPEN_CAR_LOAN, o.NOF_OPEN_MORTGAGE
-ORDER BY KISI DESC;
+FROM (
+      SELECT CASE WHEN NVL(p.bik_urun, 0) = 1 AND NVL(o.bik_ozet, 0) = 0 THEN '1_SADECE_URUN_TABLOSU'
+                  WHEN NVL(p.bik_urun, 0) = 0 AND NVL(o.bik_ozet, 0) > 0 THEN '2_SADECE_OZET'
+             END                AS DURUM,
+             k.party_id,
+             k.data_date,
+             p.bik_urun,
+             o.nof_open_gpl,
+             o.nof_open_car_loan,
+             o.nof_open_mortgage,
+             ROW_NUMBER() OVER (PARTITION BY CASE WHEN NVL(p.bik_urun, 0) = 1 AND NVL(o.bik_ozet, 0) = 0 THEN 1 ELSE 2 END
+                                ORDER BY k.party_id) AS SIRA
+      FROM BNS_ALT_KIRILIM k
+      LEFT JOIN (
+            -- Ürün tablosu: BİK (grup 4) sahipliği
+            SELECT a.data_date, a.party_id,
+                   MAX(CASE WHEN a.PRODUCT_GROUP_ID = 4 AND a.own_product_flg = 1 THEN 1 ELSE 0 END) AS bik_urun
+            FROM DM.CNF_CUSTOMER_PRD_SUMMARY_DAILY a
+            WHERE a.data_date = TO_DATE('24122026 00:00:00','DDMMYYYY hh24:mi:ss')
+            GROUP BY a.data_date, a.party_id
+           ) p ON p.party_id = k.party_id AND p.data_date = k.data_date
+      LEFT JOIN (
+            -- Özet tablosu: açık kredi adetleri
+            SELECT a.data_date, a.party_id,
+                   MAX(a.NOF_OPEN_GPL)      AS nof_open_gpl,
+                   MAX(a.NOF_OPEN_CAR_LOAN) AS nof_open_car_loan,
+                   MAX(a.NOF_OPEN_MORTGAGE) AS nof_open_mortgage,
+                   MAX(GREATEST(NVL(a.NOF_OPEN_GPL, 0), 0) + GREATEST(NVL(a.NOF_OPEN_CAR_LOAN, 0), 0)
+                     + GREATEST(NVL(a.NOF_OPEN_MORTGAGE, 0), 0)) AS bik_ozet
+            FROM DM.CNF_CUSTOMER_SUMMARY_DAILY a
+            WHERE a.data_date = TO_DATE('24122026 00:00:00','DDMMYYYY hh24:mi:ss')
+            GROUP BY a.data_date, a.party_id
+           ) o ON o.party_id = k.party_id AND o.data_date = k.data_date
+      WHERE k.neden = 'Borç ödeme işlemleri'
+        AND (   (NVL(p.bik_urun, 0) = 1 AND NVL(o.bik_ozet, 0) = 0)
+             OR (NVL(p.bik_urun, 0) = 0 AND NVL(o.bik_ozet, 0) > 0))
+     )
+WHERE SIRA <= 50
+ORDER BY DURUM, party_id;
