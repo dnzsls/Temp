@@ -1,34 +1,24 @@
-SELECT CASE WHEN o.bik_sayisi > 0 THEN '1_OZETTE_ACIK_KREDI_VAR'
-            ELSE '2_OZETTE_YOK' END                         AS OZET,
-       CASE WHEN p.bik_son_odeme IS NULL          THEN 'c_PLANDA_TARIH_YOK'
-            WHEN p.bik_son_odeme < o.data_date    THEN 'b_PLANDA_GECIKMIS'
-            ELSE                                       'a_PLANDA_YAKLASAN' END AS PLAN,
-       COUNT(*)                                             AS KISI
-FROM BNS_ALT_KIRILIM o                                      -- bizim tablo (bik_sayisi = özet)
-LEFT JOIN (
-      -- az önceki sorgunun aynısı: ödenmemiş en erken taksit
-      SELECT k.data_date,
-             k.party_id,
-             MIN(a.INSTALLMENT_PAYMENT_DATE) AS bik_son_odeme
-      FROM kitle_df k
-      INNER JOIN EDW.CON_RETLOAN c             ON TO_NUMBER(c.PRIMARY_OWNER_PARTY_ID) = k.party_id
-      INNER JOIN EDW.CON_LOAN_X_PAYMENT_PLAN b ON b.contract_id = c.contract_id
-      INNER JOIN EDW.CON_LOAN_PAYMENT_PLAN   a ON a.payment_plan_id = b.payment_plan_id
-             AND a.INSTALLMENT_PAYMENT_DATE >  k.data_date - 40
-             AND a.INSTALLMENT_PAYMENT_DATE <  k.data_date + 40
-             AND (a.ACTUAL_PAYMENT_DATE IS NULL OR a.ACTUAL_PAYMENT_DATE > k.data_date)
-      WHERE k.neden = 'Borç ödeme işlemleri'
-        AND a.source_system_id = 6
-        AND b.source_system_id = 6
-        AND c.source_system_id = 6
-        AND a.INSTALLMENT_PAYMENT_DATE > (SELECT MIN(SKOR_TARIHI) - 40 FROM tarih_df)
-        AND a.INSTALLMENT_PAYMENT_DATE < (SELECT MAX(SKOR_TARIHI) + 40 FROM tarih_df)
-      GROUP BY k.data_date, k.party_id
-     ) p
-       ON p.party_id = o.party_id AND p.data_date = o.data_date
-WHERE o.neden = 'Borç ödeme işlemleri'
-GROUP BY CASE WHEN o.bik_sayisi > 0 THEN '1_OZETTE_ACIK_KREDI_VAR' ELSE '2_OZETTE_YOK' END,
-         CASE WHEN p.bik_son_odeme IS NULL          THEN 'c_PLANDA_TARIH_YOK'
-              WHEN p.bik_son_odeme < o.data_date    THEN 'b_PLANDA_GECIKMIS'
-              ELSE                                       'a_PLANDA_YAKLASAN' END
-ORDER BY 1, 2;
+SELECT k.party_id,
+       k.bik_sayisi                    AS ozet_acik_kredi,      -- özet tablosu ne diyor
+       c.CONTRACT_ID,                                           -- kredi kontratı
+       c.START_DATE,                                            -- kredi başlangıç
+       c.END_DATE,                                              -- kredi bitiş
+       c.SOURCE_SYS_STAT_ID,                                    -- kontrat durumu
+       a.INSTALLMENT_SEQ,                                       -- kaçıncı taksit
+       a.INSTALLMENT_PAYMENT_DATE,                              -- planlanan tarih
+       a.ACTUAL_PAYMENT_DATE,                                   -- ödendiği tarih
+       a.INSTALLMENT_AMOUNT,                                    -- taksit tutarı
+       a.REMAINING_PRINCIPAL_AMOUNT                             -- kalan anapara
+FROM BNS_ALT_KIRILIM k
+INNER JOIN EDW.CON_RETLOAN c             ON TO_NUMBER(c.PRIMARY_OWNER_PARTY_ID) = k.party_id
+INNER JOIN EDW.CON_LOAN_X_PAYMENT_PLAN b ON b.contract_id = c.contract_id
+INNER JOIN EDW.CON_LOAN_PAYMENT_PLAN   a ON a.payment_plan_id = b.payment_plan_id
+WHERE k.neden = 'Borç ödeme işlemleri'
+  AND a.INSTALLMENT_PAYMENT_DATE <  k.data_date                 -- vadesi skordan önce
+  AND a.INSTALLMENT_PAYMENT_DATE >  k.data_date - 40            -- son 40 günde
+  AND (a.ACTUAL_PAYMENT_DATE IS NULL                            -- ödenmemiş
+       OR a.ACTUAL_PAYMENT_DATE > k.data_date)                  -- ya da skordan sonra ödenmiş
+  AND a.source_system_id = 6
+  AND b.source_system_id = 6
+  AND c.source_system_id = 6
+  AND ROWNUM <= 20;
