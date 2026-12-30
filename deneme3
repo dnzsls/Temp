@@ -1,21 +1,16 @@
-SELECT COUNT(*)                                                         AS BORC_KITLE,
-       SUM(CASE WHEN p.bik_eski = 1 THEN 1 ELSE 0 END)                  AS BIK_URUN_TABLOSU,
-       SUM(CASE WHEN o.bik_yeni > 0 THEN 1 ELSE 0 END)                  AS BIK_MUSTERI_OZETI,
-       SUM(CASE WHEN p.bik_eski = 1 AND NVL(o.bik_yeni, 0) = 0 THEN 1 ELSE 0 END) AS SADECE_URUN_TABLOSUNDA
+-- a) Grup 4 tam olarak ne?
+SELECT *
+FROM DM.CNF_PRODUCT_GROUP
+WHERE PRODUCT_GROUP_ID = 4;
+
+-- b) Sadece ürün tablosunda BİK görünen 23.829 kişide özet tablosu ham olarak ne yazıyor?
+SELECT o.NOF_OPEN_GPL, o.NOF_OPEN_CAR_LOAN, o.NOF_OPEN_MORTGAGE, COUNT(*) AS KISI
 FROM BNS_ALT_KIRILIM k
-LEFT JOIN (
-      SELECT a.data_date, a.party_id,
-             MAX(CASE WHEN a.PRODUCT_GROUP_ID = 4 AND a.own_product_flg = 1 THEN 1 ELSE 0 END) AS bik_eski
-      FROM DM.CNF_CUSTOMER_PRD_SUMMARY_DAILY a
-      WHERE a.data_date = TO_DATE('24122026 00:00:00','DDMMYYYY hh24:mi:ss')
-      GROUP BY a.data_date, a.party_id
-     ) p ON p.party_id = k.party_id AND p.data_date = k.data_date
-LEFT JOIN (
-      SELECT a.data_date, a.party_id,
-             MAX(GREATEST(NVL(a.NOF_OPEN_GPL, 0), 0) + GREATEST(NVL(a.NOF_OPEN_CAR_LOAN, 0), 0)
-               + GREATEST(NVL(a.NOF_OPEN_MORTGAGE, 0), 0)) AS bik_yeni
-      FROM DM.CNF_CUSTOMER_SUMMARY_DAILY a
-      WHERE a.data_date = TO_DATE('24122026 00:00:00','DDMMYYYY hh24:mi:ss')
-      GROUP BY a.data_date, a.party_id
-     ) o ON o.party_id = k.party_id AND o.data_date = k.data_date
-WHERE k.neden = 'Borç ödeme işlemleri';
+INNER JOIN DM.CNF_CUSTOMER_PRD_SUMMARY_DAILY p
+        ON p.party_id = k.party_id AND p.data_date = k.data_date
+       AND p.PRODUCT_GROUP_ID = 4 AND p.own_product_flg = 1
+INNER JOIN DM.CNF_CUSTOMER_SUMMARY_DAILY o
+        ON o.party_id = k.party_id AND o.data_date = k.data_date
+WHERE k.neden = 'Borç ödeme işlemleri'
+GROUP BY o.NOF_OPEN_GPL, o.NOF_OPEN_CAR_LOAN, o.NOF_OPEN_MORTGAGE
+ORDER BY KISI DESC;
