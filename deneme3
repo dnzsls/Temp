@@ -1,53 +1,60 @@
--- Üç ürünün yaklaşan son ödemesi + en yakını
-son_odeme_df AS (
-      SELECT t.*,
-             CASE WHEN t.en_yakin_tarih = t.kk_tarih  THEN 'KK'           -- eşitlikte KK
-                  WHEN t.en_yakin_tarih = t.eh_tarih  THEN 'EH'           -- sonra EH
-                  WHEN t.en_yakin_tarih = t.bik_tarih THEN 'BIK'
-             END AS en_yakin_urun
-      FROM (
-            SELECT s.*,
-                   -- en küçük tarih (boş olanlar 9999 sayılır; hepsi boşsa sonuç da boş)
-                   NULLIF(LEAST(NVL(s.kk_tarih,  TO_DATE('31129999','DDMMYYYY')),
-                                NVL(s.eh_tarih,  TO_DATE('31129999','DDMMYYYY')),
-                                NVL(s.bik_tarih, TO_DATE('31129999','DDMMYYYY'))),
-                          TO_DATE('31129999','DDMMYYYY'))                AS en_yakin_tarih
-            FROM (
                   SELECT k.data_date,
                          k.party_id,
-                         CASE WHEN cc.donem_borcu_tl > 0 AND cc.cc_son_odeme >= k.data_date
+                         -- sadece push haftasına (Cmt–Cum) düşen son ödemeler
+                         CASE WHEN cc.donem_borcu_tl > 0
+                               AND cc.cc_son_odeme >= k.data_date + 2
+                               AND cc.cc_son_odeme <  k.data_date + 9
                               THEN cc.cc_son_odeme END    AS kk_tarih,
-                         CASE WHEN eh.eh_borc > 0 AND eh.eh_son_odeme >= k.data_date
+                         CASE WHEN eh.eh_borc > 0
+                               AND eh.eh_son_odeme >= k.data_date + 2
+                               AND eh.eh_son_odeme <  k.data_date + 9
                               THEN eh.eh_son_odeme END    AS eh_tarih,
-                         bk.bik_son_odeme                 AS bik_tarih
-                  FROM kitle_df k
-                  LEFT JOIN cc_con_df cc ON cc.party_id = k.party_id AND cc.data_date = k.data_date
-                  LEFT JOIN eh_con_df eh ON eh.party_id = k.party_id AND eh.data_date = k.data_date
-                  LEFT JOIN bik_df    bk ON bk.party_id = k.party_id AND bk.data_date = k.data_date
-                  WHERE k.neden IN ('Borç ödeme işlemleri', 'Hesap özeti ve borç sorgulama işlemleri')
-                 ) s
-           ) t
-),
+                         CASE WHEN bk.bik_son_odeme >= k.data_date + 2
+                               AND bk.bik_son_odeme <  k.data_date + 9
+                              THEN bk.bik_son_odeme END   AS bik_tarih
 
 
 
-  WHEN 'Borç ödeme işlemleri' THEN
-       CASE WHEN so.en_yakin_urun = 'BIK'  THEN 'Bireysel Kredi Borç Ödeme'
-            WHEN so.en_yakin_urun = 'EH'   THEN 'Esnek Hesap Borç Ödeme'
-            -- en yakın KK ya da hiç tarih yok → eski sıra
-            WHEN cc.faiz > 0               THEN 'Kredi Kartı Yapılandırma'
-            WHEN cc.donem_borcu_tl > 0     THEN 'Kredi Kartı Borç Ödeme ve İşlemleri'
-            WHEN eh.eh_borc > 0            THEN 'Esnek Hesap Borç Ödeme'
-            WHEN oz.bik_sayisi > 0         THEN 'Bireysel Kredi Borç Ödeme'
-            ELSE                                'Diğer' END
+  WHEN 'Kart yetki talimatları' THEN
+       CASE WHEN oz.kk_sayisi > 0     THEN 'Kartı Yetki ve İşlem Sorunları'
+            WHEN oz.eh_sayisi > 0     THEN 'Esnek Hesap ve Diğer İşlemler'
+            ELSE                           'Diğer' END
 
-  WHEN 'Hesap özeti ve borç sorgulama işlemleri' THEN
-       CASE WHEN so.en_yakin_urun = 'BIK'  THEN 'Bireysel Kredi Borç ve Taksit Bilgileri'
-            WHEN so.en_yakin_urun = 'EH'   THEN 'Esnek Hesap Borç ve Özet Bilgileri'
-            WHEN so.en_yakin_urun = 'KK'   THEN 'Kredi Kartı Borç ve Özet Bilgileri'
-            -- hiç tarih yok → sahipliğe göre
-            WHEN oz.bik_sayisi > 0         THEN 'Bireysel Kredi Borç ve Taksit Bilgileri'
-            WHEN oz.kk_sayisi > 0          THEN 'Kredi Kartı Borç ve Özet Bilgileri'
-            WHEN oz.eh_sayisi > 0          THEN 'Esnek Hesap Borç ve Özet Bilgileri'
-            WHEN oz.vadesiz_sayisi > 0     THEN 'Vadesiz Hesap Bakiye ve Hareketleri'
-            ELSE                                'Diğer' END
+
+
+
+            -- 6) Başvuru: başvuru sonrası için son 1 hafta, şifre için son 1 ay
+basvuru_df AS (
+      SELECT a.data_date,
+             a.party_id,
+             MAX(NVL(a.NOF_CC_APP_W1W, 0))       AS kk_basvuru_1hf,          -- kredi kartı
+             MAX(NVL(a.NOF_CLOAN_APP_W1W, 0))    AS arac_basvuru_1hf,        -- taşıt kredisi
+             MAX(NVL(a.NOF_GPL_APP_W1W, 0))      AS bik_basvuru_1hf,         -- ihtiyaç kredisi
+             MAX(NVL(a.NOF_HL_APP_W1W, 0))       AS konut_basvuru_1hf,       -- konut kredisi
+             MAX(NVL(a.NOF_APPR_OD_APP_W1W, 0))  AS eh_basvuru_1hf,          -- onaylı esnek hesap
+             MAX(NVL(a.NOF_APPR_CC_APP_W1M, 0))  AS kk_onayli_basvuru_1ay    -- şifre için, 1 ay kalıyor
+      FROM DM_CAD.MVA_CUSTOMER_APPLICATION_DAILY a
+      INNER JOIN kitle_df k
+              ON a.party_id = k.party_id AND a.data_date = k.data_date
+      WHERE k.neden IN ('Başvuru sonrası işlemler', 'Şifre işlemleri')
+      GROUP BY a.data_date, a.party_id
+)
+
+
+
+
+
+
+  WHEN 'Başvuru sonrası işlemler' THEN
+       CASE WHEN ku.paket_sayisi > 0          THEN 'Başvuru Sonrası Kurye İşlemleri'
+            WHEN bs.kk_basvuru_1hf > 0        THEN 'Kredi Kartı Başvuru Sonucunu Öğrenme'
+            WHEN bs.arac_basvuru_1hf  > 0
+              OR bs.bik_basvuru_1hf   > 0
+              OR bs.konut_basvuru_1hf > 0     THEN 'Kredi Başvuru Sonucunu Öğrenme'
+            WHEN bs.eh_basvuru_1hf > 0        THEN 'Esnek Hesap Başvuru Sonucunu Öğrenme'
+            ELSE                                   'Diğer' END
+
+
+
+
+                              
