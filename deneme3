@@ -1,24 +1,89 @@
-CREATE TABLE BNS_SF_KITLE AS
+/* DROP TABLE BNS_SF_LISTE; */
+
+CREATE TABLE BNS_SF_LISTE AS
 SELECT kitle.data_date,
        kitle.party_id,
        kitle.profile_probability_1,
-       tahmin_reason.call_reason_1,
-       tahmin_reason.call_reason_1_prfl_probability
-FROM (
-      SELECT *
-      FROM DM_CAD.OUT_MIM_CALL_ESTIMATION_MODEL
-      WHERE ADJUSTED_MODEL_SCORE = 1
-        AND data_date IN (SELECT SKOR_TARIHI FROM BNS_BOT_TARIH)
-     ) kitle
-INNER JOIN (
-      SELECT *
-      FROM DM_CAD.OUT_MIM_CALL_REASON_ADJ_MODEL
-      WHERE TRIM(call_reason_1) = 'Şifre işlemleri'
-        AND data_date IN (SELECT SKOR_TARIHI FROM BNS_BOT_TARIH)
-     ) tahmin_reason ON kitle.party_id = tahmin_reason.party_id AND kitle.data_date = tahmin_reason.data_date;
+       kitle.call_reason_1,
+       kitle.call_reason_1_prfl_probability,
 
--- Kontrol
-SELECT data_date, COUNT(*) AS KISI
-FROM BNS_SF_KITLE
+       -- Alt kırılım (sırayla, ilk tutan geçerli)
+       CASE
+         WHEN sifre.tek_sifre_var = 0
+           OR sifre.tek_sifre_dormant = 1          THEN 'Tek Şifre İşlemleri'
+         WHEN basvuru.kk_onayli_basvuru_1ay > 0    THEN 'Kredi Kartı Şifre Alma'
+         WHEN kurye.paket_sayisi > 0               THEN 'Banka Kartı Şifre Alma'
+         ELSE                                           'Diğer'
+       END AS ALT_KIRILIM,
+
+       sifre.tek_sifre_var,
+       sifre.tek_sifre_dormant,
+       sifre.tek_sifre_cco_yetki,
+       sifre.tek_sifre_full_yetki,
+       basvuru.kk_onayli_basvuru_1ay,
+       kurye.paket_sayisi,
+       kurye.son_kurye_cikis
+
+FROM BNS_SF_KITLE kitle
+
+LEFT JOIN (
+      -- Tek şifre durumu (skor günü)
+      SELECT a.data_date,
+             a.party_id,
+             MAX(CASE WHEN a.own_single_password_flg       = 1 THEN 1 ELSE 0 END) AS tek_sifre_var,
+             MAX(CASE WHEN a.single_password_dormant_flg   = 1 THEN 1 ELSE 0 END) AS tek_sifre_dormant,
+             MAX(CASE WHEN a.single_password_cc_auth_flg   = 1 THEN 1 ELSE 0 END) AS tek_sifre_cco_yetki,
+             MAX(CASE WHEN a.single_password_full_auth_flg = 1 THEN 1 ELSE 0 END) AS tek_sifre_full_yetki
+      FROM DM.CNF_CUSTOMER_FLG_DAILY a
+      INNER JOIN BNS_SF_KITLE k
+              ON a.party_id = k.party_id AND a.data_date = k.data_date      -- sadece kitle
+      GROUP BY a.data_date, a.party_id
+     ) sifre
+       ON kitle.party_id = sifre.party_id AND kitle.data_date = sifre.data_date
+
+LEFT JOIN (
+      -- Başvuru: son 1 ayda onaylanan kredi kartı başvurusu
+      SELECT a.data_date,
+             a.party_id,
+             MAX(NVL(a.NOF_APPR_CC_APP_W1M, 0)) AS kk_onayli_basvuru_1ay
+      FROM DM_CAD.MVA_CUSTOMER_APPLICATION_DAILY a
+      INNER JOIN BNS_SF_KITLE k
+              ON a.party_id = k.party_id AND a.data_date = k.data_date
+      GROUP BY a.data_date, a.party_id
+     ) basvuru
+       ON kitle.party_id = basvuru.party_id AND kitle.data_date = basvuru.data_date
+
+LEFT JOIN (
+      -- Kurye: skordan önceki 14 günde kuryeye çıkan paket
+      SELECT k.data_date,
+             k.party_id,
+             COUNT(*)                     AS paket_sayisi,
+             MAX(p.COURIER_DELIVERY_TIME) AS son_kurye_cikis
+      FROM BNS_SF_KITLE k
+      INNER JOIN DM.CNF_COURIER_PACKAGE_SUMMARY p
+              ON p.PARTY_ID = k.party_id
+             AND p.COURIER_DELIVERY_TIME <  k.data_date + 1
+             AND p.COURIER_DELIVERY_TIME >= k.data_date - 14
+      WHERE p.COURIER_DELIVERY_TIME >= (SELECT MIN(SKOR_TARIHI) - 14 FROM BNS_BOT_TARIH)
+        AND p.COURIER_DELIVERY_TIME <  (SELECT MAX(SKOR_TARIHI) + 1  FROM BNS_BOT_TARIH)
+      GROUP BY k.data_date, k.party_id
+     ) kurye
+       ON kitle.party_id = kurye.party_id AND kitle.data_date = kurye.data_date;
+
+
+/* Kontrol 1: alt kırılım dağılımı */
+SELECT data_date, ALT_KIRILIM, COUNT(*) AS KISI
+FROM BNS_SF_LISTE
+GROUP BY data_date, ALT_KIRILIM
+ORDER BY data_date, KISI DESC;
+
+/* Kontrol 2: sinyaller kaç kişide var */
+SELECT data_date,
+       COUNT(*)                                                     AS KISI,
+       SUM(CASE WHEN tek_sifre_var = 0 THEN 1 ELSE 0 END)           AS TEK_SIFRE_YOK,
+       SUM(tek_sifre_dormant)                                       AS DORMANT,
+       SUM(CASE WHEN kk_onayli_basvuru_1ay > 0 THEN 1 ELSE 0 END)   AS KK_ONAYLI_BASVURU,
+       SUM(CASE WHEN paket_sayisi > 0 THEN 1 ELSE 0 END)            AS KURYE_PAKETI
+FROM BNS_SF_LISTE
 GROUP BY data_date
 ORDER BY data_date;
