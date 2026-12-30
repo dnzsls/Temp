@@ -1,33 +1,13 @@
-         WHEN 'Hesap özeti ve borç sorgulama işlemleri' THEN
-              CASE
-                WHEN oz.bik_sayisi > 0              THEN 'Bireysel Kredi Borç ve Taksit Bilgileri'
-                -- EH'nin son ödemesi yaklaşıyor ve kartınkinden önce → EH
-                WHEN eh.eh_borc > 0
-                 AND eh.eh_son_odeme >= k.data_date
-                 AND eh.eh_son_odeme <  CASE WHEN cc.donem_borcu_tl > 0 AND cc.son_odeme >= k.data_date
-                                             THEN cc.son_odeme
-                                             ELSE TO_DATE('31129999 00:00:00','DDMMYYYY hh24:mi:ss') END
-                                                    THEN 'Esnek Hesap Borç ve Özet Bilgileri'
-                WHEN oz.kk_sayisi > 0               THEN 'Kredi Kartı Borç ve Özet Bilgileri'
-                WHEN oz.eh_sayisi > 0               THEN 'Esnek Hesap Borç ve Özet Bilgileri'
-                WHEN oz.vadesiz_sayisi > 0          THEN 'Vadesiz Hesap Bakiye ve Hareketleri'
-                ELSE                                     'Diğer'
-              END
+-- 1) Bu kişi hangi kartların ASIL sahibi?
+SELECT b.CONTRACT_ID, b.PRIMARY_OWNER_PARTY_ID
+FROM EDW.CON_CREDIT_CARD b
+WHERE TO_NUMBER(b.PRIMARY_OWNER_PARTY_ID) = 58690795;
 
-
-
-                       WHEN 'Borç ödeme işlemleri' THEN
-              CASE
-                -- EH'nin son ödemesi yaklaşıyor ve kartınkinden önce → EH
-                WHEN eh.eh_borc > 0
-                 AND eh.eh_son_odeme >= k.data_date
-                 AND eh.eh_son_odeme <  CASE WHEN cc.donem_borcu_tl > 0 AND cc.son_odeme >= k.data_date
-                                             THEN cc.son_odeme
-                                             ELSE TO_DATE('31129999 00:00:00','DDMMYYYY hh24:mi:ss') END
-                                                    THEN 'Esnek Hesap Borç Ödeme'
-                WHEN cc.faiz > 0                    THEN 'Kredi Kartı Yapılandırma'
-                WHEN cc.donem_borcu_tl > 0          THEN 'Kredi Kartı Borç Ödeme ve İşlemleri'
-                WHEN eh.eh_borc > 0                 THEN 'Esnek Hesap Borç Ödeme'
-                WHEN oz.bik_sayisi > 0              THEN 'Bireysel Kredi Borç Ödeme'
-                ELSE                                     'Diğer'
-              END
+-- 2) Bu kartların son 5 ekstresi (tarih filtresi yok)
+SELECT x.CONTRACT_ID, x.STATEMENT_DATE, x.DUE_DATE, x.CURR_TERM_DEBT_AMOUNT_TL
+FROM EDW.CON_CREDIT_CARD b
+INNER JOIN EDW.CON_CC_STATEMENT x
+        ON x.CONTRACT_ID = b.CONTRACT_ID
+WHERE TO_NUMBER(b.PRIMARY_OWNER_PARTY_ID) = 58690795
+ORDER BY x.STATEMENT_DATE DESC
+FETCH FIRST 5 ROWS ONLY;
