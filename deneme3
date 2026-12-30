@@ -1,62 +1,24 @@
-/* DROP TABLE BNS_BS_LISTE; */
-
-CREATE TABLE BNS_BS_LISTE AS
+CREATE TABLE BNS_SF_KITLE AS
 SELECT kitle.data_date,
        kitle.party_id,
        kitle.profile_probability_1,
-       kitle.call_reason_1,
-       kitle.call_reason_1_prfl_probability,
+       tahmin_reason.call_reason_1,
+       tahmin_reason.call_reason_1_prfl_probability
+FROM (
+      SELECT *
+      FROM DM_CAD.OUT_MIM_CALL_ESTIMATION_MODEL
+      WHERE ADJUSTED_MODEL_SCORE = 1
+        AND data_date IN (SELECT SKOR_TARIHI FROM BNS_BOT_TARIH)
+     ) kitle
+INNER JOIN (
+      SELECT *
+      FROM DM_CAD.OUT_MIM_CALL_REASON_ADJ_MODEL
+      WHERE TRIM(call_reason_1) = 'Şifre işlemleri'
+        AND data_date IN (SELECT SKOR_TARIHI FROM BNS_BOT_TARIH)
+     ) tahmin_reason ON kitle.party_id = tahmin_reason.party_id AND kitle.data_date = tahmin_reason.data_date;
 
-       -- Alt kırılım (sırayla, ilk tutan geçerli)
-       CASE
-         WHEN kurye.paket_sayisi > 0                    THEN 'Başvuru Sonrası Kurye İşlemleri'
-         WHEN basvuru.kk_basvuru_1ay    > 0
-           OR basvuru.araba_basvuru_1ay > 0             THEN 'Başvuru Sonucunu Öğrenme'
-         ELSE                                                'Diğer'
-       END AS ALT_KIRILIM,
-
-       kurye.paket_sayisi,
-       kurye.son_kurye_cikis,
-       basvuru.kk_basvuru_1hafta,
-       basvuru.kk_basvuru_1ay,
-       basvuru.araba_basvuru_1ay
-
-FROM BNS_BS_KITLE kitle
-
-LEFT JOIN (
-      -- Kurye: kitledeki kişilerin skordan önceki 14 günde kuryeye çıkan paketleri
-      SELECT k.data_date,
-             k.party_id,
-             COUNT(*)                     AS paket_sayisi,
-             MAX(p.COURIER_DELIVERY_TIME) AS son_kurye_cikis
-      FROM BNS_BS_KITLE k
-      INNER JOIN DM.CNF_COURIER_PACKAGE_SUMMARY p
-              ON p.PARTY_ID = k.party_id
-             AND p.COURIER_DELIVERY_TIME <  k.data_date + 1      -- skor günü sonuna kadar
-             AND p.COURIER_DELIVERY_TIME >= k.data_date - 14     -- son 14 gün
-      WHERE p.COURIER_DELIVERY_TIME >= (SELECT MIN(SKOR_TARIHI) - 14 FROM BNS_BOT_TARIH)
-        AND p.COURIER_DELIVERY_TIME <  (SELECT MAX(SKOR_TARIHI) + 1  FROM BNS_BOT_TARIH)
-      GROUP BY k.data_date, k.party_id
-     ) kurye
-       ON kitle.party_id = kurye.party_id AND kitle.data_date = kurye.data_date
-
-LEFT JOIN (
-      -- Başvuru: skor günündeki son 1 hafta / 1 ay başvuru adetleri
-      SELECT a.data_date,
-             a.party_id,
-             MAX(NVL(a.NOF_CC_APP_W1W, 0))    AS kk_basvuru_1hafta,
-             MAX(NVL(a.NOF_CC_APP_W1M, 0))    AS kk_basvuru_1ay,
-             MAX(NVL(a.NOF_CLOAN_APP_W1M, 0)) AS araba_basvuru_1ay
-      FROM DM_CAD.MVA_CUSTOMER_APPLICATION_DAILY a
-      INNER JOIN BNS_BS_KITLE k
-              ON a.party_id = k.party_id AND a.data_date = k.data_date      -- sadece kitle
-      GROUP BY a.data_date, a.party_id
-     ) basvuru
-       ON kitle.party_id = basvuru.party_id AND kitle.data_date = basvuru.data_date;
-
-
-/* Kontrol */
-SELECT data_date, ALT_KIRILIM, COUNT(*) AS KISI
-FROM BNS_BS_LISTE
-GROUP BY data_date, ALT_KIRILIM
-ORDER BY data_date, KISI DESC;
+-- Kontrol
+SELECT data_date, COUNT(*) AS KISI
+FROM BNS_SF_KITLE
+GROUP BY data_date
+ORDER BY data_date;
