@@ -1,40 +1,19 @@
-SELECT *
-FROM (
-      SELECT CASE WHEN NVL(p.bik_urun, 0) = 1 AND NVL(o.bik_ozet, 0) = 0 THEN '1_SADECE_URUN_TABLOSU'
-                  WHEN NVL(p.bik_urun, 0) = 0 AND NVL(o.bik_ozet, 0) > 0 THEN '2_SADECE_OZET'
-             END                AS DURUM,
-             k.party_id,
-             k.data_date,
-             p.bik_urun,
-             o.nof_open_gpl,
-             o.nof_open_car_loan,
-             o.nof_open_mortgage,
-             ROW_NUMBER() OVER (PARTITION BY CASE WHEN NVL(p.bik_urun, 0) = 1 AND NVL(o.bik_ozet, 0) = 0 THEN 1 ELSE 2 END
-                                ORDER BY k.party_id) AS SIRA
-      FROM BNS_ALT_KIRILIM k
-      LEFT JOIN (
-            -- Ürün tablosu: BİK (grup 4) sahipliği
-            SELECT a.data_date, a.party_id,
-                   MAX(CASE WHEN a.PRODUCT_GROUP_ID = 4 AND a.own_product_flg = 1 THEN 1 ELSE 0 END) AS bik_urun
-            FROM DM.CNF_CUSTOMER_PRD_SUMMARY_DAILY a
-            WHERE a.data_date = TO_DATE('24122026 00:00:00','DDMMYYYY hh24:mi:ss')
-            GROUP BY a.data_date, a.party_id
-           ) p ON p.party_id = k.party_id AND p.data_date = k.data_date
-      LEFT JOIN (
-            -- Özet tablosu: açık kredi adetleri
-            SELECT a.data_date, a.party_id,
-                   MAX(a.NOF_OPEN_GPL)      AS nof_open_gpl,
-                   MAX(a.NOF_OPEN_CAR_LOAN) AS nof_open_car_loan,
-                   MAX(a.NOF_OPEN_MORTGAGE) AS nof_open_mortgage,
-                   MAX(GREATEST(NVL(a.NOF_OPEN_GPL, 0), 0) + GREATEST(NVL(a.NOF_OPEN_CAR_LOAN, 0), 0)
-                     + GREATEST(NVL(a.NOF_OPEN_MORTGAGE, 0), 0)) AS bik_ozet
-            FROM DM.CNF_CUSTOMER_SUMMARY_DAILY a
-            WHERE a.data_date = TO_DATE('24122026 00:00:00','DDMMYYYY hh24:mi:ss')
-            GROUP BY a.data_date, a.party_id
-           ) o ON o.party_id = k.party_id AND o.data_date = k.data_date
-      WHERE k.neden = 'Borç ödeme işlemleri'
-        AND (   (NVL(p.bik_urun, 0) = 1 AND NVL(o.bik_ozet, 0) = 0)
-             OR (NVL(p.bik_urun, 0) = 0 AND NVL(o.bik_ozet, 0) > 0))
-     )
-WHERE SIRA <= 50
-ORDER BY DURUM, party_id;
+SELECT k.party_id,
+       p.own_product_flg      AS urun_tablosu_bik,      -- 1. tablodan: BİK sahibi mi
+       o.NOF_OPEN_GPL         AS ozet_ihtiyac_kredisi,  -- 2. tablodan: açık ihtiyaç kredisi adedi
+       o.NOF_OPEN_CAR_LOAN    AS ozet_tasit_kredisi,    -- 2. tablodan: açık taşıt kredisi adedi
+       o.NOF_OPEN_MORTGAGE    AS ozet_konut_kredisi     -- 2. tablodan: açık konut kredisi adedi
+FROM BNS_ALT_KIRILIM k
+LEFT JOIN DM.CNF_CUSTOMER_PRD_SUMMARY_DAILY p            -- 1. tablo: ürün sahipliği
+       ON p.party_id = k.party_id
+      AND p.data_date = k.data_date
+      AND p.PRODUCT_GROUP_ID = 4                         -- 4 = BİK
+LEFT JOIN DM.CNF_CUSTOMER_SUMMARY_DAILY o                -- 2. tablo: müşteri özeti
+       ON o.party_id = k.party_id
+      AND o.data_date = k.data_date
+WHERE k.neden = 'Borç ödeme işlemleri'
+  AND p.own_product_flg = 1                              -- 1. tablo: BİK var diyor
+  AND o.NOF_OPEN_GPL = 0                                 -- 2. tablo: açık kredi yok diyor
+  AND o.NOF_OPEN_CAR_LOAN = 0
+  AND o.NOF_OPEN_MORTGAGE = 0
+  AND ROWNUM <= 50;
