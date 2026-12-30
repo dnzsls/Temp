@@ -1,20 +1,28 @@
-SELECT c.CONTRACT_ID,                    -- kredi kontratı (CON_RETLOAN)
-       b.PAYMENT_PLAN_ID,                -- bu kontratın ödeme planı (X tablosu)
-       a.INSTALLMENT_SEQ,                -- kaçıncı taksit
-       a.INSTALLMENT_PAYMENT_DATE,       -- planlanan taksit tarihi
-       a.INSTALLMENT_AMOUNT,             -- taksit tutarı
-       a.REMAINING_PRINCIPAL_AMOUNT,     -- kalan anapara
-       a.INSTALLMENT_TP_ID,              -- taksit tipi
-       a.ACTUAL_PAYMENT_DATE             -- gerçekte ödendiği tarih
-FROM EDW.CON_RETLOAN c
-INNER JOIN EDW.CON_LOAN_X_PAYMENT_PLAN b ON b.contract_id = c.contract_id
-INNER JOIN EDW.CON_LOAN_PAYMENT_PLAN   a ON a.payment_plan_id = b.payment_plan_id
-WHERE TO_NUMBER(c.PRIMARY_OWNER_PARTY_ID) =
-      (SELECT party_id FROM BNS_ALT_KIRILIM          -- borç ödeme kitlesinde
-        WHERE neden = 'Borç ödeme işlemleri'          -- açık kredisi olan ilk kişi
-          AND bik_sayisi > 0
-          AND ROWNUM = 1)
-  AND a.source_system_id = 6
-  AND b.source_system_id = 6
-  AND c.source_system_id = 6
-ORDER BY c.CONTRACT_ID, b.PAYMENT_PLAN_ID, a.INSTALLMENT_SEQ;
+SELECT k.neden,
+       COUNT(*)                                                    AS TARIHI_OLAN_KISI,
+       SUM(CASE WHEN k.bik_son_odeme < k.data_date THEN 1 ELSE 0 END) AS GECIKMIS_TAKSITLI
+FROM (
+      SELECT k.data_date,
+             k.party_id,
+             k.neden,
+             MIN(a.INSTALLMENT_PAYMENT_DATE) AS bik_son_odeme      -- ödenmemiş en erken taksit
+      FROM kitle_df k
+      INNER JOIN EDW.CON_RETLOAN c
+              ON TO_NUMBER(c.PRIMARY_OWNER_PARTY_ID) = k.party_id
+      INNER JOIN EDW.CON_LOAN_X_PAYMENT_PLAN b
+              ON b.contract_id = c.contract_id
+      INNER JOIN EDW.CON_LOAN_PAYMENT_PLAN a
+              ON a.payment_plan_id = b.payment_plan_id
+             AND a.INSTALLMENT_PAYMENT_DATE >  k.data_date - 40      -- en fazla 40 gün gecikmiş
+             AND a.INSTALLMENT_PAYMENT_DATE <  k.data_date + 40      -- en fazla 40 gün sonrası
+             AND (a.ACTUAL_PAYMENT_DATE IS NULL                      -- hiç ödenmemiş
+                  OR a.ACTUAL_PAYMENT_DATE > k.data_date)            -- ya da skordan sonra ödenmiş
+      WHERE k.neden IN ('Borç ödeme işlemleri', 'Hesap özeti ve borç sorgulama işlemleri')
+        AND a.source_system_id = 6
+        AND b.source_system_id = 6
+        AND c.source_system_id = 6
+        AND a.INSTALLMENT_PAYMENT_DATE > (SELECT MIN(SKOR_TARIHI) - 40 FROM tarih_df)
+        AND a.INSTALLMENT_PAYMENT_DATE < (SELECT MAX(SKOR_TARIHI) + 40 FROM tarih_df)
+      GROUP BY k.data_date, k.party_id, k.neden
+     ) k
+GROUP BY k.neden;
