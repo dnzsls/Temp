@@ -1,6 +1,20 @@
-SELECT b.CONTRACT_ID,
-       b.CONTRACT_OPEN_DATE,
-       b.CONTRACT_CLOSE_DATE,
-       b.CONTRACT_STAT_ID
-FROM EDW.CON_CREDIT_CARD b
-WHERE TO_NUMBER(b.PRIMARY_OWNER_PARTY_ID) = 
+SELECT c.CONTRACT_ID,                    -- kredi kontratı (CON_RETLOAN)
+       b.PAYMENT_PLAN_ID,                -- bu kontratın ödeme planı (X tablosu)
+       a.INSTALLMENT_SEQ,                -- kaçıncı taksit
+       a.INSTALLMENT_PAYMENT_DATE,       -- planlanan taksit tarihi
+       a.INSTALLMENT_AMOUNT,             -- taksit tutarı
+       a.REMAINING_PRINCIPAL_AMOUNT,     -- kalan anapara
+       a.INSTALLMENT_TP_ID,              -- taksit tipi
+       a.ACTUAL_PAYMENT_DATE             -- gerçekte ödendiği tarih
+FROM EDW.CON_RETLOAN c
+INNER JOIN EDW.CON_LOAN_X_PAYMENT_PLAN b ON b.contract_id = c.contract_id
+INNER JOIN EDW.CON_LOAN_PAYMENT_PLAN   a ON a.payment_plan_id = b.payment_plan_id
+WHERE TO_NUMBER(c.PRIMARY_OWNER_PARTY_ID) =
+      (SELECT party_id FROM BNS_ALT_KIRILIM          -- borç ödeme kitlesinde
+        WHERE neden = 'Borç ödeme işlemleri'          -- açık kredisi olan ilk kişi
+          AND bik_sayisi > 0
+          AND ROWNUM = 1)
+  AND a.source_system_id = 6
+  AND b.source_system_id = 6
+  AND c.source_system_id = 6
+ORDER BY c.CONTRACT_ID, b.PAYMENT_PLAN_ID, a.INSTALLMENT_SEQ;
