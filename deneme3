@@ -1,10 +1,10 @@
-SELECT A.DATA_DATE,
-       COUNT(*)                                                                     AS KISI,
-       ROUND(100 * AVG(CASE WHEN A.AVERAGE_PASSWORD_ITR_W1M = 0 THEN 1 ELSE 0 END), 1) AS SIFIR_YUZDE,   -- 0 olanların %'si
-       ROUND(AVG(A.AVERAGE_PASSWORD_ITR_W1M), 3)                                    AS ORTALAMA
-FROM DM_CAD.INP_MIM_CALL_REASON_MODEL A
-WHERE A.MODEL_TYPE_ID = 255
-  AND A.DATA_DATE BETWEEN TO_DATE('01022026','DDMMYYYY') AND TO_DATE('31122026','DDMMYYYY')
-  AND ORA_HASH(A.PARTY_ID, 99) = 0                       -- %1 örneklem
-GROUP BY A.DATA_DATE
-ORDER BY A.DATA_DATE;
+SELECT B.*
+FROM DM_CAD.CAD_CUSTOMER_CAT_ITR_DAILY B
+WHERE B.PARTY_ID = (SELECT MIN(A.PARTY_ID)                       -- 23.04'te kolonu dolu olan bir müşteri
+                    FROM DM_CAD.INP_MIM_CALL_REASON_MODEL A
+                    WHERE A.MODEL_TYPE_ID = 255
+                      AND A.DATA_DATE = TO_DATE('23042026','DDMMYYYY')
+                      AND A.AVERAGE_PASSWORD_ITR_W1M > 0
+                      AND ORA_HASH(A.PARTY_ID, 99) = 0)
+  AND B.DATA_DATE BETWEEN TO_DATE('09042026','DDMMYYYY') AND TO_DATE('30042026','DDMMYYYY')
+ORDER BY B.DATA_DATE;
