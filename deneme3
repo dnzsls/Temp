@@ -1,77 +1,10 @@
-import numpy as np
-import pandas as pd
-
-# --- Veriyi çek (kendi bağlantını kullan) ---
-# conn = ...
-df = pd.read_sql(sql, conn)
-df.columns = df.columns.str.upper()
-df['DATA_DATE'] = pd.to_datetime(df['DATA_DATE']).dt.strftime('%Y-%m-%d')
-
-REF = '2026-03-26'                                   # karşılaştırmada "normal" kabul ettiğimiz tarih
-tarihler = sorted(df['DATA_DATE'].unique())
-kolonlar = [c for c in df.columns if c not in ('DATA_DATE', 'PARTY_ID', 'MODEL_TYPE_ID')]
-print(df.groupby('DATA_DATE').size())                # her tarihte kaç kişi geldi
-
-
-# --- 1. Özet: her kolon, her tarih için boş %, sıfır %, ortalama, medyan, p95 ---
-ozet = []
-for c in kolonlar:
-    for t in tarihler:
-        s = df.loc[df['DATA_DATE'] == t, c]
-        sayi = pd.to_numeric(s, errors='coerce')
-        ozet.append({
-            'KOLON': c, 'TARIH': t,
-            'BOS_%':   round(s.isna().mean() * 100, 1),
-            'SIFIR_%': round((sayi == 0).mean() * 100, 1),
-            'ORT':     sayi.mean(),
-            'MEDYAN':  sayi.median(),
-            'P95':     sayi.quantile(0.95),
-        })
-ozet = pd.DataFrame(ozet)
-
-
-# --- 2. PSI: referansa göre dağılım ne kadar kaymış (tek sayı) ---
-def kovala(ref, cur):
-    """İki seriyi aynı kovalara böler. Boşlar ayrı kova olur."""
-    ref_sayi = pd.to_numeric(ref, errors='coerce')
-    # az farklı değer varsa (flag, adet gibi) değerin kendisi kova olur
-    if ref_sayi.notna().sum() == 0 or ref.nunique() <= 20:
-        return ref.astype(str).fillna('BOS'), cur.astype(str).fillna('BOS')
-    # çok farklı değer varsa referansın 10 dilimine göre böl
-    sinir = np.unique(np.nanquantile(ref_sayi, np.linspace(0, 1, 11)))
-    sinir[0], sinir[-1] = -np.inf, np.inf
-    cur_sayi = pd.to_numeric(cur, errors='coerce')
-    return (pd.cut(ref_sayi, sinir, labels=False, include_lowest=True).fillna(-1),
-            pd.cut(cur_sayi, sinir, labels=False, include_lowest=True).fillna(-1))
-
-def psi(ref, cur):
-    r, c = kovala(ref, cur)
-    r = r.value_counts(normalize=True)
-    c = c.value_counts(normalize=True)
-    hepsi = r.index.union(c.index)
-    r = r.reindex(hepsi, fill_value=0) + 1e-4
-    c = c.reindex(hepsi, fill_value=0) + 1e-4
-    return float(((c - r) * np.log(c / r)).sum())
-
-ref_df = df[df['DATA_DATE'] == REF]
-psi_tablo = pd.DataFrame(
-    {t: {c: psi(ref_df[c], df.loc[df['DATA_DATE'] == t, c]) for c in kolonlar}
-     for t in tarihler if t != REF}
-).round(3)
-psi_tablo['MAX_PSI'] = psi_tablo.max(axis=1)
-psi_tablo = psi_tablo.sort_values('MAX_PSI', ascending=False)
-
-
-# --- 3. Sonuç ---
-print('\nEn çok kayan 15 kolon (>0,25 = çok kaymış):')
-print(psi_tablo.head(15))
-
-# boş % tablosu: kolon × tarih (bir kolon aniden boşalmış mı?)
-bos_pivot = ozet.pivot(index='KOLON', columns='TARIH', values='BOS_%')
-print('\nBoş oranı değişen kolonlar:')
-print(bos_pivot[(bos_pivot.max(axis=1) - bos_pivot.min(axis=1)) > 5])
-
-with pd.ExcelWriter('model255_input_drift.xlsx') as w:
-    psi_tablo.to_excel(w, sheet_name='psi')
-    bos_pivot.to_excel(w, sheet_name='bos_orani')
-    ozet.to_excel(w, sheet_name='ozet', index=False)
+SELECT A.DATA_DATE,
+       COUNT(*)                                                                     AS KISI,
+       ROUND(100 * AVG(CASE WHEN A.AVERAGE_PASSWORD_ITR_W1M = 0 THEN 1 ELSE 0 END), 1) AS SIFIR_YUZDE,   -- 0 olanların %'si
+       ROUND(AVG(A.AVERAGE_PASSWORD_ITR_W1M), 3)                                    AS ORTALAMA
+FROM DM_CAD.INP_MIM_CALL_REASON_MODEL A
+WHERE A.MODEL_TYPE_ID = 255
+  AND A.DATA_DATE BETWEEN TO_DATE('01022026','DDMMYYYY') AND TO_DATE('31122026','DDMMYYYY')
+  AND ORA_HASH(A.PARTY_ID, 99) = 0                       -- %1 örneklem
+GROUP BY A.DATA_DATE
+ORDER BY A.DATA_DATE;
